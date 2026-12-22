@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    " S ",
+    "NSN",
+    " S "
+  ],
+  "key": {
+    "N": { "tag": "forge:nuggets/iron" },
+    "S": { "tag": "forge:string" }
+  },
+  "result": {
+    "item": "frontmine:rope_coupling",
+    "count": 1
+  }
+}

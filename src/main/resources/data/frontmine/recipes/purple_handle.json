@@ -1,0 +1,9 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "group": "frontmine:handle_variants",
+  "ingredients": [
+    { "item": "frontmine:iron_handle" },
+    { "item": "minecraft:purple_dye" }
+  ],
+  "result": { "item": "frontmine:purple_handle", "count": 1 }
+}

@@ -1,0 +1,8 @@
+{
+  "variants": {
+    "facing=north": { "model": "frontmine:block/ir_optics" },
+    "facing=east":  { "model": "frontmine:block/ir_optics", "y": 90 },
+    "facing=south": { "model": "frontmine:block/ir_optics", "y": 180 },
+    "facing=west":  { "model": "frontmine:block/ir_optics", "y": 270 }
+  }
+}

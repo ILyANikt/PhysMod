@@ -1,0 +1,7 @@
+{
+	"parent": "frontmine:item/chemlight_base",
+	"textures": {
+		"tube": "frontmine:item/chemlight_tube_spent",
+		"particle": "frontmine:item/chemlight_tube_spent"
+	}
+}

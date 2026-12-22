@@ -1,0 +1,4 @@
+[
+  { "block": "frontmine:rope_winch", "mass": 4.0 },
+  { "block": "frontmine:rope_connector", "mass": 1.5 }
+]

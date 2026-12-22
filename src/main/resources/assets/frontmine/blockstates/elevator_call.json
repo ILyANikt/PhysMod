@@ -1,0 +1,5 @@
+{
+  "variants": {
+    "": { "model": "frontmine:block/elevator_call" }
+  }
+}

@@ -1,0 +1,17 @@
+--release
+17
+-proc:none
+-Xlint:none
+-d
+C:\\Users\\ilyan\\AppData\\Local\\Temp\\opencode\\loot_syntax_chk
+src/main/java/com/physmod/client/gizmo/ClientGizmoHook.java
+src/main/java/com/physmod/client/gizmo/WorldGizmo.java
+src/main/java/com/physmod/loot/client/ClientLootShipHelper.java
+src/main/java/com/physmod/loot/client/LootClipboard.java
+src/main/java/com/physmod/loot/client/LootEditorDraft.java
+src/main/java/com/physmod/loot/client/ClientLootEditorOpener.java
+src/main/java/com/physmod/loot/client/LootSpotPickerScreen.java
+src/main/java/com/physmod/loot/client/LootGizmoScreen.java
+src/main/java/com/physmod/loot/client/LootSpotEditorScreen.java
+src/main/java/com/physmod/loot/client/LootSpotRenderer.java
+src/main/java/com/physmod/loot/client/LootClientHandler.java

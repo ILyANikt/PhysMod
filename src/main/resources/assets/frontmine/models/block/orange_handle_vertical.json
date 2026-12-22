@@ -1,0 +1,7 @@
+{
+  "parent": "frontmine:block/handle/block_vertical",
+  "textures": {
+    "0": "frontmine:block/handle/orange_handle",
+    "particle": "#0"
+  }
+}

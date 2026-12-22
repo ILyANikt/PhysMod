@@ -1,0 +1,54 @@
+FrontMine / PhysMod — embedded ambient audio codecs (third-party notices)
+=========================================================================
+
+The Custom Ambient subsystem (docs/ambient/HYBRID_DESIGN.md) embeds the
+following pure-Java audio DECODER libraries INSIDE this mod jar via Forge
+Jar-in-Jar (under META-INF/jarjar/). They are used by the CLIENT javax.sound
+engine to decode WAV/MP3/FLAC/OGG originals and play them through a
+SourceDataLine (com.physmod.ambient.client.ClientSoundEngine). There is no
+resource pack and no server transcoder — the originals in frontmine/audio/
+are delivered by manifest sync (HTTP / AutoModpack) and decoded as-is.
+
+Embedded libraries and licenses
+-------------------------------
+1. MP3SPI 1.9.5.4            — LGPL-2.1 (see LGPL-2.1.txt)
+   com.googlecode.soundlibs:mp3spi
+   MP3 javax.sound SPI (MpegAudioFileReader / MpegFormatConversionProvider).
+   Source: http://www.javazoom.net/mp3spi/mp3spi.html
+
+2. JLayer 1.0.1.4            — LGPL-2.1 (see LGPL-2.1.txt)
+   com.googlecode.soundlibs:jlayer   (transitive via MP3SPI)
+   MPEG audio decoder used by MP3SPI.
+   Source: http://www.javazoom.net/javalayer/javalayer.html
+
+3. Tritonus-Share 0.3.7.4    — LGPL-2.1 (see LGPL-2.1.txt)
+   com.googlecode.soundlibs:tritonus-share   (transitive via MP3SPI)
+   Shared javax.sound SPI base classes used by MP3SPI.
+   Source: http://www.tritonus.org/
+
+4. jflac-codec 1.5.2         — LGPL-2.1 (see LGPL-2.1.txt)
+   org.jflac:jflac-codec   (package org.jflac.*)
+   FLAC decoder (FlacAudioFileReader / FlacFormatConversionProvider).
+   Source: https://github.com/jflac-org/jflac
+
+5. JOrbis 0.0.17.4           — LGPL-2.1 (see LGPL-2.1.txt)
+   com.googlecode.soundlibs:jorbis   (packages com.jcraft.jorbis / com.jcraft.jogg)
+   Pure-Java Ogg Vorbis DECODER (decoder-only, no encoder). Lets the client engine
+   play OGG originals directly. Driven via its public low-level API
+   (OggVorbisDecoder). (C) JCraft.
+   Source: http://www.jcraft.com/jorbis/
+
+LGPL compliance
+---------------
+The LGPL-2.1 libraries are embedded as UNMODIFIED nested jars (Jar-in-Jar), which
+preserves the ability to relink/replace them, satisfying the LGPL. Full license
+text is in LGPL-2.1.txt. Corresponding source is available at the URLs above.
+
+Exclusions (NOT embedded)
+-------------------------
+- junit (test scope), leaked by JLayer's pom, is excluded.
+- No Vorbis ENCODER is embedded (the former jVorbisEnc server transcode path was
+  removed together with the resource pack). No ffmpeg is bundled or required.
+
+The mod itself is MIT-licensed (see mods.toml / LICENSE). These third-party
+libraries retain their own licenses as listed.

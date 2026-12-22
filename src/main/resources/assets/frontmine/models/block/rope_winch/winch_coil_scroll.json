@@ -1,0 +1,17 @@
+{
+	"credit": "Stitch-only partial: forces winch_coil_scroll into the block atlas (Forge 1.20.1 has no mod-namespace atlas sources). Never rendered; the coil BER samples this sprite via UV scroll.",
+	"parent": "minecraft:block/block",
+	"textures": {
+		"0": "frontmine:block/rope_winch/winch_coil_scroll",
+		"particle": "frontmine:block/rope_winch/winch_coil_scroll"
+	},
+	"elements": [
+		{
+			"from": [0, 0, 0],
+			"to": [16, 16, 16],
+			"faces": {
+				"north": {"uv": [0, 0, 16, 16], "texture": "#0"}
+			}
+		}
+	]
+}

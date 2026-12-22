@@ -1,0 +1,6 @@
+{
+  "parent": "frontmine:item/ir_flashlight_off",
+  "overrides": [
+    { "predicate": { "frontmine:lit": 1.0 }, "model": "frontmine:item/ir_flashlight_on" }
+  ]
+}

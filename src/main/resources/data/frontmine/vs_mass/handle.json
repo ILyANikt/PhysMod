@@ -1,0 +1,20 @@
+[
+  { "block": "frontmine:iron_handle", "mass": 1.0 },
+  { "block": "frontmine:copper_handle", "mass": 1.0 },
+  { "block": "frontmine:white_handle", "mass": 1.0 },
+  { "block": "frontmine:orange_handle", "mass": 1.0 },
+  { "block": "frontmine:magenta_handle", "mass": 1.0 },
+  { "block": "frontmine:light_blue_handle", "mass": 1.0 },
+  { "block": "frontmine:yellow_handle", "mass": 1.0 },
+  { "block": "frontmine:lime_handle", "mass": 1.0 },
+  { "block": "frontmine:pink_handle", "mass": 1.0 },
+  { "block": "frontmine:gray_handle", "mass": 1.0 },
+  { "block": "frontmine:light_gray_handle", "mass": 1.0 },
+  { "block": "frontmine:cyan_handle", "mass": 1.0 },
+  { "block": "frontmine:purple_handle", "mass": 1.0 },
+  { "block": "frontmine:blue_handle", "mass": 1.0 },
+  { "block": "frontmine:brown_handle", "mass": 1.0 },
+  { "block": "frontmine:green_handle", "mass": 1.0 },
+  { "block": "frontmine:red_handle", "mass": 1.0 },
+  { "block": "frontmine:black_handle", "mass": 1.0 }
+]

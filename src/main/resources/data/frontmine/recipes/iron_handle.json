@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "N",
+    "A"
+  ],
+  "key": {
+    "N": { "tag": "forge:nuggets/iron" },
+    "A": { "item": "minecraft:iron_ingot" }
+  },
+  "result": { "item": "frontmine:iron_handle", "count": 1 }
+}

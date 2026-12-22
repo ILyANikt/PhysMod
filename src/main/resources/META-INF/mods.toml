@@ -1,0 +1,42 @@
+modLoader="javafml"
+loaderVersion="${loader_version_range}"
+license="${mod_license}"
+
+[[mods]]
+modId="${mod_id}"
+version="${mod_version}"
+displayName="${mod_name}"
+authors="${mod_authors}"
+description='''${mod_description}'''
+displayTest="MATCH_VERSION"
+
+[[dependencies.${mod_id}]]
+modId="forge"
+mandatory=true
+versionRange="${forge_version_range}"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.${mod_id}]]
+modId="minecraft"
+mandatory=true
+versionRange="${minecraft_version_range}"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.${mod_id}]]
+modId="valkyrienskies"
+mandatory=true
+versionRange="${vs2_version_range}"
+ordering="AFTER"
+side="BOTH"
+
+# Create is OPTIONAL: the rope winch gains kinetic drive when Create 0.5.1 is present, and keeps
+# its manual + redstone drive when it is absent. ordering=AFTER lets the compat layer register
+# stress values against Create's registry during common setup.
+[[dependencies.${mod_id}]]
+modId="create"
+mandatory=false
+versionRange="${create_version_range}"
+ordering="AFTER"
+side="BOTH"

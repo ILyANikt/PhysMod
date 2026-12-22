@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "group": "frontmine:handle_variants",
+  "ingredients": [
+    { "tag": "frontmine:handle_variants" }
+  ],
+  "result": { "item": "frontmine:iron_handle", "count": 1 }
+}

@@ -1,0 +1,6 @@
+{
+	"parent": "frontmine:item/flashlight_off",
+	"textures": {
+		"lens": "frontmine:item/flashlight_lens_on"
+	}
+}

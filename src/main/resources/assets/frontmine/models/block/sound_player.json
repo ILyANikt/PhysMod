@@ -1,0 +1,12 @@
+{
+  "parent": "minecraft:block/cube",
+  "textures": {
+    "particle": "frontmine:block/sound_player_front",
+    "down": "frontmine:block/sound_player_top",
+    "up": "frontmine:block/sound_player_top",
+    "north": "frontmine:block/sound_player_front",
+    "south": "frontmine:block/sound_player_side",
+    "west": "frontmine:block/sound_player_side",
+    "east": "frontmine:block/sound_player_side"
+  }
+}

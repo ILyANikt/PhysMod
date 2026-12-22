@@ -1,0 +1,10 @@
+{
+  "replace": false,
+  "values": [
+    "frontmine:pnv10t",
+    "frontmine:pvs14",
+    "frontmine:pvs23",
+    "frontmine:gpnvg",
+    "frontmine:gpnvg_tan"
+  ]
+}

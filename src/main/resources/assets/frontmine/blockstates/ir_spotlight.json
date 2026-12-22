@@ -1,0 +1,16 @@
+{
+  "variants": {
+    "facing=north,lit=false": { "model": "frontmine:block/ir_spotlight_off" },
+    "facing=north,lit=true": { "model": "frontmine:block/ir_spotlight_on" },
+    "facing=south,lit=false": { "model": "frontmine:block/ir_spotlight_off", "y": 180 },
+    "facing=south,lit=true": { "model": "frontmine:block/ir_spotlight_on", "y": 180 },
+    "facing=east,lit=false": { "model": "frontmine:block/ir_spotlight_off", "y": 90 },
+    "facing=east,lit=true": { "model": "frontmine:block/ir_spotlight_on", "y": 90 },
+    "facing=west,lit=false": { "model": "frontmine:block/ir_spotlight_off", "y": 270 },
+    "facing=west,lit=true": { "model": "frontmine:block/ir_spotlight_on", "y": 270 },
+    "facing=up,lit=false": { "model": "frontmine:block/ir_spotlight_off", "x": -90 },
+    "facing=up,lit=true": { "model": "frontmine:block/ir_spotlight_on", "x": -90 },
+    "facing=down,lit=false": { "model": "frontmine:block/ir_spotlight_off", "x": 90 },
+    "facing=down,lit=true": { "model": "frontmine:block/ir_spotlight_on", "x": 90 }
+  }
+}

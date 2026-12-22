@@ -1,0 +1,156 @@
+{
+  "credit": "Made with Blockbench",
+  "texture_size": [64, 64],
+  "textures": { "gun": "frontmine:item/flare_gun", "particle": "frontmine:item/flare_gun" },
+  "elements": [
+    {
+      "name": "single_barrel",
+      "from": [6.75, 7.7, 2.2], "to": [9.25, 10.1, 8.35],
+      "rotation": {"angle": 0, "axis": "x", "origin": [8.0, 7.6, 5.0]},
+      "faces": {
+        "north": {"uv": [12, 8, 16, 12], "texture": "#gun"},
+        "east":  {"uv": [0, 0, 8, 8], "texture": "#gun"},
+        "south": {"uv": [12, 8, 16, 12], "texture": "#gun"},
+        "west":  {"uv": [0, 0, 8, 8], "texture": "#gun"},
+        "up":    {"uv": [0, 0, 8, 8], "rotation": 90, "texture": "#gun"},
+        "down":  {"uv": [0, 0, 8, 8], "rotation": 90, "texture": "#gun"}
+      }
+    },
+    {
+      "name": "barrel_hinge_lug",
+      "from": [7.15, 7.25, 4.4], "to": [8.85, 7.75, 6.2],
+      "rotation": {"angle": 0, "axis": "x", "origin": [8.0, 7.6, 5.0]},
+      "faces": {
+        "north": {"uv": [0, 0, 8, 8], "texture": "#gun"},
+        "east":  {"uv": [0, 0, 8, 8], "texture": "#gun"},
+        "south": {"uv": [0, 0, 8, 8], "texture": "#gun"},
+        "west":  {"uv": [0, 0, 8, 8], "texture": "#gun"},
+        "up":    {"uv": [0, 0, 8, 8], "texture": "#gun"},
+        "down":  {"uv": [0, 0, 8, 8], "texture": "#gun"}
+      }
+    },
+    {
+      "name": "lower_receiver_frame",
+      "from": [7.0, 6.25, 4.6], "to": [9.0, 7.7, 10.5],
+      "faces": {
+        "north": {"uv": [0, 0, 8, 8], "texture": "#gun"},
+        "east":  {"uv": [8, 0, 16, 8], "texture": "#gun"},
+        "south": {"uv": [0, 0, 8, 8], "texture": "#gun"},
+        "west":  {"uv": [8, 0, 16, 8], "texture": "#gun"},
+        "up":    {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "down":  {"uv": [0, 0, 8, 8], "texture": "#gun"}
+      }
+    },
+    {
+      "name": "breech_standing_wall",
+      "from": [7.0, 7.7, 8.4], "to": [9.0, 9.85, 9.4],
+      "faces": {
+        "north": {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "east":  {"uv": [8, 0, 16, 8], "texture": "#gun"},
+        "south": {"uv": [8, 0, 16, 8], "texture": "#gun"},
+        "west":  {"uv": [8, 0, 16, 8], "texture": "#gun"},
+        "up":    {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "down":  {"uv": [8, 8, 12, 12], "texture": "#gun"}
+      }
+    },
+    {
+      "name": "exposed_hammer",
+      "from": [7.55, 8.2, 9.4], "to": [8.45, 9.95, 10.55],
+      "rotation": {"angle": -22.5, "axis": "x", "origin": [8.0, 8.3, 9.6]},
+      "faces": {
+        "north": {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "east":  {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "south": {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "west":  {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "up":    {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "down":  {"uv": [8, 8, 12, 12], "texture": "#gun"}
+      }
+    },
+    {
+      "name": "trigger_guard_front",
+      "from": [7.55, 4.75, 6.2], "to": [8.45, 6.3, 6.65],
+      "faces": {
+        "north": {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "east":  {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "south": {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "west":  {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "up":    {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "down":  {"uv": [8, 8, 12, 12], "texture": "#gun"}
+      }
+    },
+    {
+      "name": "trigger_guard_bottom",
+      "from": [7.55, 4.75, 6.2], "to": [8.45, 5.2, 9.65],
+      "faces": {
+        "north": {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "east":  {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "south": {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "west":  {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "up":    {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "down":  {"uv": [8, 8, 12, 12], "texture": "#gun"}
+      }
+    },
+    {
+      "name": "trigger_guard_rear",
+      "from": [7.55, 4.75, 9.2], "to": [8.45, 6.3, 9.65],
+      "faces": {
+        "north": {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "east":  {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "south": {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "west":  {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "up":    {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "down":  {"uv": [8, 8, 12, 12], "texture": "#gun"}
+      }
+    },
+    {
+      "name": "curved_trigger",
+      "from": [7.7, 5.25, 7.9], "to": [8.3, 6.3, 8.35],
+      "faces": {
+        "north": {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "east":  {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "south": {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "west":  {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "up":    {"uv": [8, 8, 12, 12], "texture": "#gun"},
+        "down":  {"uv": [8, 8, 12, 12], "texture": "#gun"}
+      }
+    },
+    {
+      "name": "grip_upper_curve",
+      "from": [6.95, 5.6, 9.8], "to": [9.05, 8.0, 12.1],
+      "rotation": {"angle": -22.5, "axis": "x", "origin": [8.0, 7.2, 10.4]},
+      "faces": {
+        "north": {"uv": [0, 8, 8, 16], "texture": "#gun"},
+        "east":  {"uv": [0, 8, 8, 16], "texture": "#gun"},
+        "south": {"uv": [0, 8, 8, 16], "texture": "#gun"},
+        "west":  {"uv": [0, 8, 8, 16], "texture": "#gun"},
+        "up":    {"uv": [0, 8, 8, 16], "texture": "#gun"},
+        "down":  {"uv": [0, 8, 8, 16], "texture": "#gun"}
+      }
+    },
+    {
+      "name": "grip_lower_handle",
+      "from": [6.95, 2.5, 10.8], "to": [9.05, 6.2, 13.0],
+      "rotation": {"angle": 22.5, "axis": "x", "origin": [8.0, 6.0, 11.8]},
+      "faces": {
+        "north": {"uv": [0, 8, 8, 16], "texture": "#gun"},
+        "east":  {"uv": [0, 8, 8, 16], "texture": "#gun"},
+        "south": {"uv": [0, 8, 8, 16], "texture": "#gun"},
+        "west":  {"uv": [0, 8, 8, 16], "texture": "#gun"},
+        "up":    {"uv": [0, 8, 8, 16], "texture": "#gun"},
+        "down":  {"uv": [0, 8, 8, 16], "texture": "#gun"}
+      }
+    }
+  ],
+  "display": {
+    "thirdperson_righthand": {"rotation": [0, 0, 0], "translation": [0, 2.2, 1.0], "scale": [0.76, 0.76, 0.76]},
+    "thirdperson_lefthand":  {"rotation": [0, 0, 0], "translation": [0, 2.2, 1.0], "scale": [0.76, 0.76, 0.76]},
+    "firstperson_righthand": {"rotation": [1, -4, 0], "translation": [1.8, 3.1, 0.2], "scale": [0.80, 0.80, 0.80]},
+    "firstperson_lefthand":  {"rotation": [1, 4, 0], "translation": [1.8, 3.1, 0.2], "scale": [0.80, 0.80, 0.80]},
+    "ground": {"rotation": [0, 0, 90], "translation": [0, 2.0, 0], "scale": [0.58, 0.58, 0.58]},
+    "gui": {"rotation": [16, 138, 0], "translation": [0.4, 0.6, 0], "scale": [1.32, 1.32, 1.32]},
+    "fixed": {"rotation": [0, 90, 0], "translation": [0, 0.5, 0], "scale": [1.02, 1.02, 1.02]}
+  },
+"overrides": [
+  { "predicate": { "frontmine:reloading": 1.0 }, "model": "frontmine:item/flare_gun_open" }
+]
+}

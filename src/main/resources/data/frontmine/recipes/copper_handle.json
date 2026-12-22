@@ -1,0 +1,9 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "group": "frontmine:handle_variants",
+  "ingredients": [
+    { "item": "frontmine:iron_handle" },
+    { "tag": "forge:nuggets/copper" }
+  ],
+  "result": { "item": "frontmine:copper_handle", "count": 1 }
+}

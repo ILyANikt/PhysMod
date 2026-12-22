@@ -1,0 +1,103 @@
+{
+  "credit": "Made with Blockbench",
+  "texture_size": [32, 32],
+  "textures": {
+    "bino": "frontmine:item/binoculars",
+    "particle": "frontmine:item/binoculars"
+  },
+  "elements": [
+    {
+      "name": "left_objective_barrel",
+      "from": [3.5, 6.2, 2.6], "to": [6.9, 9.6, 8.6],
+      "faces": {
+        "north": {"uv": [0, 8, 8, 16], "texture": "#bino"},
+        "east":  {"uv": [0, 0, 8, 8],  "texture": "#bino"},
+        "south": {"uv": [8, 0, 16, 8], "texture": "#bino"},
+        "west":  {"uv": [0, 0, 8, 8],  "texture": "#bino"},
+        "up":    {"uv": [0, 0, 8, 8],  "texture": "#bino"},
+        "down":  {"uv": [0, 0, 8, 8],  "texture": "#bino"}
+      }
+    },
+    {
+      "name": "right_objective_barrel",
+      "from": [9.1, 6.2, 2.6], "to": [12.5, 9.6, 8.6],
+      "faces": {
+        "north": {"uv": [0, 8, 8, 16], "texture": "#bino"},
+        "east":  {"uv": [0, 0, 8, 8],  "texture": "#bino"},
+        "south": {"uv": [8, 0, 16, 8], "texture": "#bino"},
+        "west":  {"uv": [0, 0, 8, 8],  "texture": "#bino"},
+        "up":    {"uv": [0, 0, 8, 8],  "texture": "#bino"},
+        "down":  {"uv": [0, 0, 8, 8],  "texture": "#bino"}
+      }
+    },
+    {
+      "name": "left_ocular_tube",
+      "from": [4.2, 6.8, 8.6], "to": [6.6, 9.2, 12.6],
+      "faces": {
+        "north": {"uv": [8, 0, 16, 8], "texture": "#bino"},
+        "east":  {"uv": [8, 0, 16, 8], "texture": "#bino"},
+        "south": {"uv": [0, 8, 8, 16], "texture": "#bino"},
+        "west":  {"uv": [8, 0, 16, 8], "texture": "#bino"},
+        "up":    {"uv": [8, 0, 16, 8], "texture": "#bino"},
+        "down":  {"uv": [8, 0, 16, 8], "texture": "#bino"}
+      }
+    },
+    {
+      "name": "right_ocular_tube",
+      "from": [9.4, 6.8, 8.6], "to": [11.8, 9.2, 12.6],
+      "faces": {
+        "north": {"uv": [8, 0, 16, 8], "texture": "#bino"},
+        "east":  {"uv": [8, 0, 16, 8], "texture": "#bino"},
+        "south": {"uv": [0, 8, 8, 16], "texture": "#bino"},
+        "west":  {"uv": [8, 0, 16, 8], "texture": "#bino"},
+        "up":    {"uv": [8, 0, 16, 8], "texture": "#bino"},
+        "down":  {"uv": [8, 0, 16, 8], "texture": "#bino"}
+      }
+    },
+    {
+      "name": "center_bridge_body",
+      "from": [6.8, 7.0, 4.4], "to": [9.2, 9.2, 10.6],
+      "faces": {
+        "north": {"uv": [8, 0, 16, 8], "texture": "#bino"},
+        "east":  {"uv": [8, 0, 16, 8], "texture": "#bino"},
+        "south": {"uv": [8, 0, 16, 8], "texture": "#bino"},
+        "west":  {"uv": [8, 0, 16, 8], "texture": "#bino"},
+        "up":    {"uv": [0, 0, 8, 8],  "texture": "#bino"},
+        "down":  {"uv": [8, 0, 16, 8], "texture": "#bino"}
+      }
+    },
+    {
+      "name": "lrf_laser_module",
+      "from": [6.9, 9.2, 3.6], "to": [9.1, 10.7, 8.2],
+      "faces": {
+        "north": {"uv": [8, 8, 16, 16], "texture": "#bino"},
+        "east":  {"uv": [0, 0, 8, 8],   "texture": "#bino"},
+        "south": {"uv": [8, 0, 16, 8],  "texture": "#bino"},
+        "west":  {"uv": [0, 0, 8, 8],   "texture": "#bino"},
+        "up":    {"uv": [0, 0, 8, 8],   "texture": "#bino"},
+        "down":  {"uv": [8, 0, 16, 8],  "texture": "#bino"}
+      }
+    },
+    {
+      "name": "focus_wheel",
+      "from": [7.2, 9.1, 8.5], "to": [8.8, 10.0, 10.3],
+      "faces": {
+        "north": {"uv": [8, 0, 16, 8], "texture": "#bino"},
+        "east":  {"uv": [8, 0, 16, 8], "texture": "#bino"},
+        "south": {"uv": [8, 0, 16, 8], "texture": "#bino"},
+        "west":  {"uv": [8, 0, 16, 8], "texture": "#bino"},
+        "up":    {"uv": [8, 0, 16, 8], "texture": "#bino"},
+        "down":  {"uv": [8, 0, 16, 8], "texture": "#bino"}
+      }
+    }
+  ],
+  "display": {
+    "thirdperson_righthand": {"rotation": [0, 0, 0], "translation": [0, 1.5, 1.0], "scale": [0.72, 0.72, 0.72]},
+    "thirdperson_lefthand":  {"rotation": [0, 0, 0], "translation": [0, 1.5, 1.0], "scale": [0.72, 0.72, 0.72]},
+    "firstperson_righthand": {"rotation": [4, -14, 0], "translation": [1.5, 2.2, 0.5], "scale": [0.78, 0.78, 0.78]},
+    "firstperson_lefthand":  {"rotation": [4, 14, 0], "translation": [1.5, 2.2, 0.5], "scale": [0.78, 0.78, 0.78]},
+    "ground": {"rotation": [0, 0, 0], "translation": [0, 2.0, 0], "scale": [0.55, 0.55, 0.55]},
+    "gui": {"rotation": [26, 142, 0], "translation": [0, 0.5, 0], "scale": [1.18, 1.18, 1.18]},
+    "fixed": {"rotation": [0, 90, 0], "translation": [0, 0, 0], "scale": [0.95, 0.95, 0.95]}
+  }
+}

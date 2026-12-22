@@ -1,0 +1,33 @@
+CC0 1.0 Universal — Attribution & Notice for FrontMine Custom Lights
+
+The GLSL shaders in assets/frontmine/shaders/light/ (light.vsh, common.glsl,
+gbuffer.fsh, surface.fsh, atmosphere.fsh, composite.fsh) and the core deferred
+screen-space lighting, 26 procedural light shapes, bilateral upsampling, and
+half-block 3D occlusion-grid algorithms in com.physmod.lights.client.* are
+derived from cotiipriv/customlights (https://github.com/cotiipriv/customlights),
+dedicated to the public domain under CC0 1.0 Universal, with FrontMine
+extensions for Forge 1.20.1, isolated full-res shadow/animated rendering, and
+Valkyrien Skies 2 ship-anchored / shipyard-space shadows.
+
+===========================================================================
+
+Creative Commons Legal Code — CC0 1.0 Universal
+
+CREATIVE COMMONS CORPORATION IS NOT A LAW FIRM AND DOES NOT PROVIDE LEGAL
+SERVICES. DISTRIBUTION OF THIS DOCUMENT DOES NOT CREATE AN ATTORNEY-CLIENT
+RELATIONSHIP. CREATIVE COMMONS PROVIDES THIS INFORMATION ON AN "AS-IS"
+BASIS. CREATIVE COMMONS MAKES NO WARRANTIES REGARDING THE USE OF THIS
+DOCUMENT OR THE INFORMATION OR WORKS PROVIDED HEREUNDER, AND DISCLAIMS
+LIABILITY FOR DAMAGES RESULTING FROM THE USE OF THIS DOCUMENT OR THE
+INFORMATION OR WORKS PROVIDED HEREUNDER.
+
+Statement of Purpose
+
+The laws of most jurisdictions throughout the world automatically confer
+exclusive Copyright and Related Rights upon the creator and subsequent
+owner(s) of an original work of authorship and/or a database. To the extent
+possible under law, the person who associated CC0 with this work has waived
+all copyright and related or neighboring rights to the work to the fullest
+extent permitted by applicable law.
+
+Full legal text: https://creativecommons.org/publicdomain/zero/1.0/legalcode

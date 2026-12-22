@@ -1,0 +1,102 @@
+{
+	"credit": "Made with Blockbench",
+	"texture_size": [16, 16],
+	"textures": {
+		"cell": "frontmine:item/battery",
+		"particle": "frontmine:item/battery"
+	},
+	"elements": [
+		{
+			"name": "negative_base",
+			"from": [5.8, 3.5, 5.8],
+			"to": [10.2, 4.3, 10.2],
+			"rotation": {"angle": 0, "axis": "y", "origin": [8, 8, 8]},
+			"faces": {
+				"north": {"uv": [0, 12, 10, 14], "texture": "#cell"},
+				"east": {"uv": [0, 12, 10, 14], "texture": "#cell"},
+				"south": {"uv": [0, 12, 10, 14], "texture": "#cell"},
+				"west": {"uv": [0, 12, 10, 14], "texture": "#cell"},
+				"up": {"uv": [10, 6, 16, 12], "texture": "#cell"},
+				"down": {"uv": [10, 6, 16, 12], "texture": "#cell"}
+			}
+		},
+		{
+			"name": "cell_body",
+			"from": [5.6, 4.3, 5.6],
+			"to": [10.4, 11.4, 10.4],
+			"rotation": {"angle": 0, "axis": "y", "origin": [8, 8, 8]},
+			"faces": {
+				"north": {"uv": [0, 0, 10, 12], "texture": "#cell"},
+				"east": {"uv": [0, 0, 10, 12], "texture": "#cell"},
+				"south": {"uv": [0, 0, 10, 12], "texture": "#cell"},
+				"west": {"uv": [0, 0, 10, 12], "texture": "#cell"},
+				"up": {"uv": [10, 0, 16, 6], "texture": "#cell"},
+				"down": {"uv": [10, 6, 16, 12], "texture": "#cell"}
+			}
+		},
+		{
+			"name": "positive_terminal",
+			"from": [6.8, 11.4, 6.8],
+			"to": [9.2, 12.4, 9.2],
+			"rotation": {"angle": 0, "axis": "y", "origin": [8, 8, 8]},
+			"faces": {
+				"north": {"uv": [0, 14, 6, 16], "texture": "#cell"},
+				"east": {"uv": [0, 14, 6, 16], "texture": "#cell"},
+				"south": {"uv": [0, 14, 6, 16], "texture": "#cell"},
+				"west": {"uv": [0, 14, 6, 16], "texture": "#cell"},
+				"up": {"uv": [11, 12, 15, 16], "texture": "#cell"},
+				"down": {"uv": [11, 12, 15, 16], "texture": "#cell"}
+			}
+		}
+	],
+	"display": {
+		"thirdperson_righthand": {
+			"rotation": [12, 0, 0],
+			"translation": [0, 0.75, 0.5],
+			"scale": [0.30, 0.30, 0.30]
+		},
+		"thirdperson_lefthand": {
+			"rotation": [12, 0, 0],
+			"translation": [0, 0.75, 0.5],
+			"scale": [0.30, 0.30, 0.30]
+		},
+		"firstperson_righthand": {
+			"rotation": [12, -25, 10],
+			"translation": [1.5, 2.0, 0.75],
+			"scale": [0.34, 0.34, 0.34]
+		},
+		"firstperson_lefthand": {
+			"rotation": [12, 25, -10],
+			"translation": [1.5, 2.0, 0.75],
+			"scale": [0.34, 0.34, 0.34]
+		},
+		"ground": {
+			"rotation": [0, 0, 0],
+			"translation": [0, 1.0, 0],
+			"scale": [0.32, 0.32, 0.32]
+		},
+		"gui": {
+			"rotation": [30, 225, 0],
+			"translation": [0, 0, 0],
+			"scale": [1.25, 1.25, 1.25]
+		},
+		"head": {
+			"rotation": [0, 0, 0],
+			"translation": [0, 7.5, 0],
+			"scale": [0.75, 0.75, 0.75]
+		},
+		"fixed": {
+			"rotation": [0, 0, -20],
+			"translation": [0, 0, 0],
+			"scale": [1.1, 1.1, 1.1]
+		}
+	},
+	"groups": [
+		{
+			"name": "battery",
+			"origin": [8, 8, 8],
+			"color": 0,
+			"children": [0, 1, 2]
+		}
+	]
+}

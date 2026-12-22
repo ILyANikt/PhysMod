@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": { "layer0": "frontmine:item/pvs23_up" },
+  "overrides": [
+    { "predicate": { "frontmine:active": 1.0 }, "model": "frontmine:item/pvs23_down" }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "parent": "frontmine:item/chemlight_unlit",
+  "overrides": [
+    { "predicate": { "frontmine:state": 0.5 }, "model": "frontmine:item/chemlight_base" },
+    { "predicate": { "frontmine:state": 1.0 }, "model": "frontmine:item/chemlight_spent" }
+  ]
+}

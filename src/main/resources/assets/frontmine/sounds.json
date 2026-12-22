@@ -1,0 +1,17 @@
+{
+  "nvg_on": {
+    "sounds": [
+      "frontmine:nvg_on"
+    ]
+  },
+  "nvg_off": {
+    "sounds": [
+      "frontmine:nvg_off"
+    ]
+  },
+  "nvg_hum": {
+    "sounds": [
+      "frontmine:nvg_hum"
+    ]
+  }
+}

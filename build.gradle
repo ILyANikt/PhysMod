@@ -1,0 +1,368 @@
+plugins {
+    id 'eclipse'
+    id 'idea'
+    id 'maven-publish'
+    id 'net.minecraftforge.gradle' version '[6.0,6.2)'
+    id 'org.spongepowered.mixin' version '0.7.+'
+}
+
+version = mod_version
+group = mod_group_id
+
+base {
+    archivesName = "${mod_id}-forge-${minecraft_version}"
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(17)
+    }
+}
+
+println "Java: ${System.getProperty 'java.version'}, JVM: ${System.getProperty 'java.vm.version'} (${System.getProperty 'java.vendor'}), Arch: ${System.getProperty 'os.arch'}"
+
+minecraft {
+    mappings channel: mapping_channel, version: mapping_version
+    copyIdeResources = true
+
+    runs {
+        configureEach {
+            workingDirectory project.file('run')
+            property 'forge.logging.markers', 'REGISTRIES'
+            property 'forge.logging.console.level', 'debug'
+
+            mods {
+                "${mod_id}" {
+                    source sourceSets.main
+                }
+            }
+        }
+
+        client {
+            workingDirectory project.file('run-client')
+            property 'forge.enabledGameTestNamespaces', mod_id
+        }
+
+        server {
+            workingDirectory project.file('run-server')
+            property 'forge.enabledGameTestNamespaces', mod_id
+            args '--nogui'
+        }
+
+        gameTestServer {
+            workingDirectory project.file('run-gametest')
+            property 'forge.enabledGameTestNamespaces', mod_id
+        }
+
+        data {
+            workingDirectory project.file('run-data')
+            args '--mod', mod_id, '--all', '--output', file('src/generated/resources/'), '--existing', file('src/main/resources/')
+        }
+    }
+}
+
+sourceSets.main.resources {
+    srcDir 'src/generated/resources'
+}
+
+mixin {
+    add sourceSets.main, "${mod_id}.refmap.json"
+    config "${mod_id}.mixins.json"
+}
+
+// Jar-in-Jar (FG6): embed the ambient audio DECODERS INSIDE the mod jar so the client javax.sound
+// engine plays WAV/MP3/FLAC/OGG originals without any external install. There is no server
+// transcoder anymore (resource pack removed). LGPL-2.1 libs are embedded as nested jars (satisfies
+// the LGPL relink requirement); license texts ship in META-INF/licenses. See HYBRID_DESIGN.md.
+jarJar.enable()
+
+repositories {
+    mavenCentral()
+
+    maven {
+        name = 'Valkyrien Skies Internal'
+        url = 'https://maven.valkyrienskies.org'
+        content {
+            excludeGroup 'net.minecraftforge'
+            excludeGroup 'net.jodah'
+            excludeGroup 'org.spongepowered'
+        }
+    }
+
+    maven {
+        name = 'Kotlin for Forge'
+        url = 'https://thedarkcolour.github.io/KotlinForForge/'
+        content {
+            includeGroup 'thedarkcolour'
+        }
+    }
+
+    maven {
+        name = 'Sponge'
+        url = 'https://repo.spongepowered.org/repository/maven-public/'
+        content {
+            includeGroupAndSubgroups 'org.spongepowered'
+        }
+    }
+
+    maven {
+        name = 'Modrinth'
+        url = 'https://api.modrinth.com/maven'
+        content {
+            includeGroup 'maven.modrinth'
+        }
+    }
+
+    maven {
+        name = 'Illusive Soulworks (Curios)'
+        url = 'https://maven.theillusivec4.top/'
+        content {
+            includeGroup 'top.theillusivec4.curios'
+        }
+    }
+}
+
+dependencies {
+    minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
+
+    // Required at runtime by Valkyrien Skies 2 on Forge 1.20.1 even for pure-Java addons
+    implementation "thedarkcolour:kotlinforforge:${kff_version}"
+
+    // Valkyrien Skies 2 Forge mod jar (transitive=false avoids pulling VS2's compat mod matrix)
+    implementation(fg.deobf("org.valkyrienskies:valkyrienskies-120-forge:${vs2_version}")) {
+        transitive = false
+    }
+
+    // Create — OPTIONAL kinetic drive for the rope winch (bug 4). Compiled against and present on
+    // the dev classpath (its Jar-in-Jar brings Flywheel + Registrate at dev runtime). It is NOT a
+    // required mod: mods.toml declares it mandatory=false and the compat classes are only loaded
+    // when Create 0.5.1 is actually present (see com.physmod.compat.create.CreateCompat). The
+    // manual + redstone winch drive works without it. transitive=false avoids Create's dep matrix.
+    implementation(fg.deobf("maven.modrinth:create:${create_version}")) {
+        transitive = false
+    }
+
+    // Curios — OPTIONAL head-slot compatibility for wearable NVGs (PNV-10T, PVS-14, PVS-23, GPNVG-18).
+    // Strictly guarded behind ModList.get().isLoaded("curios"); zero runtime requirement.
+    compileOnly(fg.deobf("top.theillusivec4.curios:curios-forge:5.14.1+1.20.1:api"))
+
+    // VS Core API/Util/Internal (VS2 embeds these via Jar-in-Jar at runtime; transitive=false prevents JOML/Kotlin conflicts)
+    compileOnly("org.valkyrienskies.core:api:${vs_core_version}") {
+        transitive = false
+    }
+    compileOnly("org.valkyrienskies.core:util:${vs_core_version}") {
+        transitive = false
+    }
+    compileOnly("org.valkyrienskies.core:internal:${vs_core_version}") {
+        transitive = false
+    }
+    // JOML 1.10.5 is provided by MC 1.20.1; joml-primitives and jackson-annotations are bundled by VS2 at runtime
+    compileOnly "org.joml:joml-primitives:${joml_primitives_version}"
+    compileOnly 'com.fasterxml.jackson.core:jackson-annotations:2.15.2'
+
+    // Sponge Mixin annotation processor
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+
+    // ------------------------------------------------------------------
+    // Ambient audio DECODERS (client javax.sound engine — ALL formats, no resource pack).
+    // Embedded via Jar-in-Jar (FG6 `jarJar`) for production; ALSO declared on `implementation` so they
+    // are on the dev compile/runtime classpath (FG 6.0.x does not auto-propagate jarJar into compile).
+    // All are decode-only pure Java — no native libs, no ffmpeg, no encoder.
+    // Licenses: META-INF/licenses (LGPL-2.1).
+    // ------------------------------------------------------------------
+    // MP3 decode: mp3spi (LGPL-2.1) transitively pulls jlayer 1.0.1.4 + tritonus-share 0.3.7.4 (LGPL).
+    // jlayer's pom leaks junit (test scope) into compile — exclude it so it is not embedded.
+    implementation('com.googlecode.soundlibs:mp3spi:1.9.5.4') {
+        exclude group: 'junit', module: 'junit'
+    }
+    jarJar('com.googlecode.soundlibs:mp3spi:1.9.5.4') {
+        exclude group: 'junit', module: 'junit'
+        jarJar.ranged(it, '[1.9.5.4,)')
+    }
+    // jlayer + tritonus-share are transitive via mp3spi, but MUST be declared explicitly as jarJar
+    // deps so FG writes them into META-INF/jarjar/metadata.json — Forge only loads jars listed there.
+    implementation('com.googlecode.soundlibs:jlayer:1.0.1.4') {
+        exclude group: 'junit', module: 'junit'
+    }
+    jarJar('com.googlecode.soundlibs:jlayer:1.0.1.4') {
+        exclude group: 'junit', module: 'junit'
+        jarJar.ranged(it, '[1.0.1.4,)')
+    }
+    implementation 'com.googlecode.soundlibs:tritonus-share:0.3.7.4'
+    jarJar('com.googlecode.soundlibs:tritonus-share:0.3.7.4') {
+        jarJar.ranged(it, '[0.3.7.4,)')
+    }
+    // FLAC decode: jflac-codec (LGPL-2.1), package org.jflac.* in 1.5.x.
+    implementation 'org.jflac:jflac-codec:1.5.2'
+    jarJar('org.jflac:jflac-codec:1.5.2') {
+        jarJar.ranged(it, '[1.5.2,)')
+    }
+    // OGG/Vorbis DECODE: jorbis (LGPL-2.1, decoder-only, pure Java, no transitive deps).
+    // Lets the FrontMine client engine play OGG originals directly — there is no resource pack.
+    // NOTE: the soundlibs 0.0.17.4 repackage made VorbisFile's PCM read
+    // package-private, so OggVorbisDecoder drives the PUBLIC low-level API (jogg SyncState/StreamState
+    // + jorbis DspState/Block) instead. See docs/ambient/HYBRID_DESIGN.md.
+    implementation 'com.googlecode.soundlibs:jorbis:0.0.17.4'
+    jarJar('com.googlecode.soundlibs:jorbis:0.0.17.4') {
+        jarJar.ranged(it, '[0.0.17.4,)')
+    }
+}
+
+tasks.named('processResources', ProcessResources).configure {
+    filteringCharset = 'UTF-8'
+    var replaceProperties = [
+            minecraft_version      : minecraft_version,
+            minecraft_version_range: minecraft_version_range,
+            forge_version          : forge_version,
+            forge_version_range    : forge_version_range,
+            loader_version_range   : loader_version_range,
+            vs2_version_range      : vs2_version_range,
+            create_version_range   : create_version_range,
+            mod_id                 : mod_id,
+            mod_name               : mod_name,
+            mod_license            : mod_license,
+            mod_version            : mod_version,
+            mod_authors            : mod_authors,
+            mod_description        : mod_description
+    ]
+    inputs.properties replaceProperties
+
+    filesMatching(['META-INF/mods.toml', 'pack.mcmeta']) {
+        expand replaceProperties + [project: project]
+    }
+}
+
+tasks.named('jar', Jar).configure {
+    manifest {
+        attributes([
+                'Specification-Title'     : mod_id,
+                'Specification-Vendor'    : mod_authors,
+                'Specification-Version'   : '1',
+                'Implementation-Title'    : project.name,
+                'Implementation-Version'  : archiveVersion.get(),
+                'Implementation-Vendor'   : mod_authors,
+                'Implementation-Timestamp': new Date().format("yyyy-MM-dd'T'HH:mm:ssZ"),
+                'MixinConfigs'            : "${mod_id}.mixins.json"
+        ])
+    }
+
+    finalizedBy 'reobfJar'
+}
+
+// The Jar-in-Jar ("all") jar embeds the ambient audio codecs under META-INF/jarjar/. FG6
+// auto-creates `reobfJarJar` (reobfuscates it in place).
+tasks.named('jarJar') {
+    finalizedBy 'reobfJarJar'
+}
+
+// Round 4 RC2 fix: the OBVIOUS main artifact (build/libs/<archivesName>-<version>.jar, the one
+// people copy to mods/) used to be the THIN jar without codecs — deploying it silently broke all
+// MP3/FLAC/OGG playback. Promote the reobfuscated jarJar ("all") output OVER the main jar name so
+// BOTH files in build/libs are the full distributable (identical content). `build`/`assemble`
+// depend on this; the thin jar no longer exists as a deployable artifact.
+tasks.register('promoteAllJar', Copy) {
+    dependsOn 'reobfJarJar', 'reobfJar'
+    from(tasks.named('jarJar').flatMap { it.archiveFile })
+    into(layout.buildDirectory.dir('libs'))
+    rename { String ignored -> "${base.archivesName.get()}-${project.version}.jar" }
+}
+tasks.named('assemble') {
+    dependsOn 'promoteAllJar'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+// Standalone HEADLESS resume regression (hybrid audit W1): generates 24-bit WAV / 16+24-bit FLAC /
+// MP3 fixtures, decodes them through the REAL AudioDecode and asserts the read-and-discard resume
+// seek is byte-exact at several offsets (and that the legacy provider skip() path is broken).
+// No Minecraft launch, no audio device. Run: gradlew resumeTest
+// Optional real files: gradlew resumeTest -PresumeTestArgs="path\to\real.mp3 path\to\real.flac"
+tasks.register('resumeTest', JavaExec) {
+    group = 'verification'
+    description = 'Headless hybrid resume regression (WAV/MP3/FLAC, audit W1)'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.physmod.ambient.AudioResumeTest'
+    if (project.hasProperty('resumeTestArgs')) {
+        args project.property('resumeTestArgs').toString().split('\\s+')
+    }
+}
+
+// Headless mapgen fidelity regression (v0.1.53): transform equivalence place-vs-clear, socket-center
+// transform (RC-1 ±1-block dock bug), dock gap-0/no-overlap, and block-state mirror/rotate pipeline.
+// No Minecraft launch. Run: gradlew mapgenTest   (also wired into `check`/`build`).
+tasks.register('mapgenTest', JavaExec) {
+    group = 'verification'
+    description = 'Headless mapgen fidelity regression (dock gap/orientation/clear, v0.1.53)'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.physmod.mapgen.gen.MapgenFidelityTest'
+}
+tasks.register('mapgenZoneTest', JavaExec) {
+    group = 'verification'
+    description = 'Headless mapgen batch-2 regression (zones/vertical-lock/multi-landmark/place-mask, v0.1.54)'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.physmod.mapgen.gen.MapgenZoneTest'
+}
+tasks.register('elevatorTest', JavaExec) {
+    group = 'verification'
+    description = 'Headless native-elevator regression (floors/call/motion/NBT/bind, v0.1.54)'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.physmod.elevator.ElevatorTest'
+}
+tasks.register('transferTest', JavaExec) {
+    group = 'verification'
+    description = 'Headless subsystem-transfer SPI + Create compat regression (13.5 PART L2)'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.physmod.mapgen.transfer.TransferSpiTest'
+}
+tasks.register('moduleTransferTest', JavaExec) {
+    group = 'verification'
+    description = 'Headless module-binding regression (ZoneTransform/rewriter/yaw/sourcePoint/caps, 13.5 PART L1)'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.physmod.mapgen.transfer.ModuleTransferTest'
+}
+tasks.register('vsTransferTest', JavaExec) {
+    group = 'verification'
+    description = 'Headless VS2 transfer regression (skip/remap/double-yard/version-probe/NBT, 13.5 PART L3)'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.physmod.compat.vs2.VsTransferTest'
+}
+tasks.register('placerPumpTest', JavaExec) {
+    group = 'verification'
+    description = 'Headless placer pump fail-once + command disarm-at-place processor regression (13.5 audit C-1/H-1)'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.physmod.mapgen.place.PlacerPumpTest'
+}
+tasks.register('transferHardeningTest', JavaExec) {
+    group = 'verification'
+    description = 'Headless Create contact FACING-vs-HORIZONTAL_FACING selection regression (13.5 audit C-1)'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.physmod.mapgen.transfer.TransferHardeningTest'
+}
+tasks.register('mapgenGenerationTest', JavaExec) {
+    group = 'verification'
+    description = 'Headless 13.6 generation regression (variant determinism/weights/quotas/rollback/NBT, legacy byte-identical)'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.physmod.mapgen.gen.MapgenGenerationTest'
+}
+tasks.named('check') { dependsOn 'mapgenTest', 'mapgenZoneTest', 'elevatorTest', 'transferTest', 'moduleTransferTest', 'vsTransferTest', 'placerPumpTest', 'transferHardeningTest', 'mapgenGenerationTest' }
+
+publishing {
+    publications {
+        register('mavenJava', MavenPublication) {
+            // Round 4 audit W2: publish the FULL distributable, never the thin `jar` (a thin
+            // publication lacks the embedded audio codecs and silently breaks MP3/FLAC/OGG).
+            // promoteAllJar copies the reobfuscated jarJar ("all") output over the main jar name,
+            // so this artifact is byte-identical to build/libs/<archivesName>-<version>.jar.
+            artifact(layout.buildDirectory.file("libs/${base.archivesName.get()}-${project.version}.jar")) {
+                builtBy tasks.named('promoteAllJar')
+            }
+        }
+    }
+    repositories {
+        maven {
+            url "file://${project.projectDir}/mcmodsrepo"
+        }
+    }
+}

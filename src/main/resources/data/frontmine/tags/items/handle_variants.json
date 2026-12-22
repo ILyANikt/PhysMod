@@ -1,0 +1,22 @@
+{
+  "replace": false,
+  "values": [
+    "frontmine:copper_handle",
+    "frontmine:white_handle",
+    "frontmine:orange_handle",
+    "frontmine:magenta_handle",
+    "frontmine:light_blue_handle",
+    "frontmine:yellow_handle",
+    "frontmine:lime_handle",
+    "frontmine:pink_handle",
+    "frontmine:gray_handle",
+    "frontmine:light_gray_handle",
+    "frontmine:cyan_handle",
+    "frontmine:purple_handle",
+    "frontmine:blue_handle",
+    "frontmine:brown_handle",
+    "frontmine:green_handle",
+    "frontmine:red_handle",
+    "frontmine:black_handle"
+  ]
+}

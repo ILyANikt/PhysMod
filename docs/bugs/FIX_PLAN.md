@@ -1,0 +1,70 @@
+# FrontMine — план исправления багов (по первоисточникам Create Aeronautics / Sable)
+
+> Директива пользователя: изучать код напрямую из первоисточников. Исследования: Handle (Lemma m2d50058d9cd1 Rope; Handle fragment), Rope, continuous-force Sable→VS2.
+> Версия-оговорка: Simulated-Project main = MC 1.21.1/Create 6/Sable 2.0.4/Java 21. Переносится СЕМАНТИКА на Forge 1.20.1 + VS2, не код буквально. Create kinetic код — ветка mc1.20.1/dev.
+
+## Баг 1+2 — PUNCH (ИСПРАВЛЕНО)
+- strengthMultiplier 2.1→6.3 (×3); recoilEnabled→false; thirdLawFactor default 0 (отдача убрана). build ✅.
+
+## Баг 7 — HANDLE не работает (точечные импульсы вместо непрерывных сил) — ИСПРАВЛЕНО
+**ФИКС РЕАЛИЗОВАН (2026-11-30):** непрерывная PD-пружина в `PhysObjectCore.applyHandleSprings` КАЖДЫЙ physTick 60Hz (legacy `applyInvariantForceToPos`, идентичен 2.3/2.4 — ZERO compat-изменений), goal volatile @20Hz из `HandleHoldController`; Режим 1 = клиентский steering оригинала (без серверной силы), Режим 2 = непрерывная PD-сила к структуре; swing-фикс 5 приёмов (заморозка swingTime=0, одноразовый swing+setDown(false), перехват InteractionKeyMappingTriggered, useCooldown 4, статичная поза remote); maxForce default 120→2500 N. build ✅. Детали: docs/mechanics/HANDLE.md «Багфикс 7» + журнал PHASE_STATE.md.
+**Первоисточник (HandleBlockEntity.HandleConstraint.physicsTick):** constraint пересоздаётся КАЖДЫЙ физ-сабстеп (removeJoint первой строкой), `addConstraint(null/world, subLevel, FreeConstraintConfiguration(goal, grabCenter, identityQuat))`, моторы: LINEAR setMotor(axis, 0, **P=240, D=30**, true, maxForce), ANGULAR setMotor(axis, 0, 0, **D=4.5**, true, maxForce). maxForce default **120N** (кламп импульса ±maxForce·dt каждый сабстеп). PD-пружина F=240·(goal−anchor)−30·v, непрерывно. goal = eye + look·max(2.0, min(scroll,2.5)). grabCenter = center − 0.1875·facingNormal.
+**ДВА РЕЖИМА:**
+- **Mode 1 (без shift):** тянуть ИГРОКА клиентски каждый тик: `setDeltaMovement(old·0.25 + clamp(diff,2.0)·0.3)`, diff = goalEyePos−eyePos, goalEyePos = grabGlobal + look·(−(desiredRange·0.4) − max(−look.y,0)). Серверный constraint НЕ создаётся (desiredRange=−1 гейт). resetFallDistance.
+- **Mode 2 (shift):** тянуть СТРУКТУРУ серверной непрерывной силой к eye+look·max(2,min(range,2.5)). Игрок клиентски не двигается.
+**Гейты:** onGround∥inWater∥flying∥onClimbable; standingSubLevel≠target; dist(goal,grab)≤(reach+2)²; scroll clamp ≤2.5.
+**Цикл анимации удара — фикс (5 приёмов оригинала):** (а) заморозка swing каждый тик first-person: `swingTime=0; swinging=true; swingingArm=MAIN_HAND` (НЕ swing() в цикле); (б) одноразовый swing() при захвате + keyAttack.release() при старте; (в) перехват attack-ввода пока hold активен (consume); (г) actuallyUsedBlockCountdown=4 защита от повторного use; (д) третьи лица — статичная поза рук xRot=−80°+head.xRot, yRot=±15°.
+**Сила игрока / подъём:** пользователь хочет поднимать multi-block структуры → maxForce значительно увеличить (120→configurable, напр. 1000+; оригинал 120 объясняет почему тяжёлое не поднимается).
+**ФИКС FrontMine:** переделать HandleHoldController с точечных импульсов (applyWorldImpulseToModelPos J·60 @20Hz) на НЕПРЕРЫВНУЮ силу: attachment/ShipPhysicsListener применяет PD-силу КАЖДЫЙ physTick (60Hz) через PhysShip.applyWorldForce (continuous), goal обновляется server-tick (volatile). Mode 1 — клиентский setDeltaMovement каждый client tick. Mode 2 — серверная непрерывная PD-сила к goal. maxForce configurable ↑. Фикс swing-анимации. (VS2 continuous-force рецепт — см. исследование continuous-force.)
+
+## Баг 6 — ROPE нет предела растяжения — ИСПРАВЛЕНО (2026-11-30)
+**ФИКС РЕАЛИЗОВАН:** rigid max-distance проекция сегментов в `RopeStrand` (после мягкого XPBD, dist≤rest, до 16 итераций) + жёсткий velocity-level constraint концов в `RopeManager.applyTension` (гашение разделяющей скорости якорей v+ω×r + Baumgarte 0.2, импульс по обратной эффективной массе PunchMath к ОБОИМ кораблям через compat, не клампится maxForce) + stretch-гейт на ВЫДАЧУ лебёдки (ручной+redstone; втягивание свободно). velocityDamping 18 default подтверждён. build ✅. Детали: docs/mechanics/ROPE.md «Багфиксы 6/3/5».
+**Первоисточник (rope.rs add_rope_joint):** на каждый сегмент ДВА joint: (1) `RopeJointBuilder::new(length)` max-distance + **`set_limits(LinX,[0,length])` ЖЁСТКИЙ верхний предел** + `set_motor_position(LinX, length, 150, 10)` PD-мотор (восстанавливающий импульс при растяжении); softness SpringCoefficients{freq 550, damping_ratio 4}. (2) GenericJoint velocity-motor LinX/Y/Z target 0 damping **18** (демпфирование колебаний). Точка: mass 0.35, friction 0.15, cuboid 0.125, lock_rotations, universal_drag.
+**Причина бага:** наша Verlet-сила F=150·stretch+10·rate — МЯГКАЯ без жёсткого лимита → объект уносится. Оригинал = ЖЁСТКИЙ max-distance constraint на каждом сегменте.
+**ФИКС:** XPBD max-distance constraint с ЖЁСТКИМ upper bound на каждом сегменте (compliance для мягкости, но rigid limit не даёт уйти далеко) + velocity damping 18. Плюс серверный гейт лебёдки: currentExtension > desiredExtension·1.25 → запрет выдачи (stretched). Attachment конца к телу корабля (impulse joint length 0, anchor = location−COM каждый тик) тянет ОБА объекта.
+
+## Баг 4 — лебёдка не работает от Create — ИСПРАВЛЕНО (2026-11-30)
+**ФИКС РЕАЛИЗОВАН:** Create добавлен как OPTIONAL dependency `maven.modrinth:create:1.20.1-0.5.1.f` (Modrinth maven, `implementation fg.deobf transitive=false`; createmod.net хостит только 6.x). Kinetic-интеграция через изолированный `compat/create` (class-loading firewall `CreateCompat` без Create-импортов; guard по 0.5.1-only классу → Create 6 отключает compat). Реестр выбирает kinetic block/BE когда Create present: блок implements `IRotate` (ось ⟂ FACING как DirectionalAxisKineticBlock, hasShaftTowards по оси), BE extends `KineticBlockEntity` (`getMovementSpeed=clamp(getSpeed()/512,±0.49)`). `RopeManager.tickWinch` kinetic-путь (приоритет над redstone пока speed≠0) через общий changeLength; гейты stretched→только втягивание (консистентно bug-6) + endDist>maxRange→только втягивание. Стресс config `rope.winchStressImpact`=4.0 (паритет Create rope_pulley) через BlockStressValues provider; overStressed→getSpeed()=0→idle. Manual+redstone fallback сохранён всегда. Клиент: BER retyped BlockEntity, coil scroll авто-синхронизирован с kinetic length-дельтами + новый рендер вала axis.json (oak_log, угол от speed по Create getAngleForTe). **API сверен javap по реальному 0.5.1.f jar (ветка mc1.20.1/dev теперь = Create 6!).** Знаковое решение: оригинал stretched→max(0,speed)=только выдача (positive=pay-out); FrontMine следует bug-6 convention (+extend, stretched→только втягивание) для единообразия — документировано в ROPE.md «Багфикс 4». build ✅ jar 430 460 B. Детали: docs/mechanics/ROPE.md «Багфикс 4» + журнал PHASE_STATE.md.
+**Первоисточник:** RopeWinchBlockEntity extends Create **KineticBlockEntity** + ThresholdSwitchObservable; блок extends **DirectionalAxisKineticBlock** (ось вращения ⟂ FACING, hasShaftTowards по оси). `getMovementSpeed() = clamp(convertToLinear(getSpeed()), ±0.49)`, convertToLinear=speed/512. Каждый серверный тик extension += movementSpeed; <0 → removeFirstPoint (+1.0); >1.0 → addPoint(точка у лебёдки projectOutOfSubLevel) (−1.0); min 2 точки. updateFirstSegmentExtension(goal) → lerp в prePhysicsTick. Stretch: stretched=current>desired·1.25 → triggerOverStressedEffect + звук + movementSpeed=max(0,speed) (только сматывать). current>maxRopeRange(40) → min(0,speed). Стресс через BlockStressValues.IMPACTS provider. clientAngle LerpedFloat += movementSpeed (прокрутка катушки).
+**ФИКС:** добавить Create как optional dependency (compileOnly + runtime compat). RopeWinchBlock → DirectionalAxisKineticBlock-эквивалент (ось ⟂ FACING), RopeWinchBlockEntity → KineticBlockEntity (getSpeed/512 clamp±0.49 → extend/retract). Стресс/overstress. Сохранить manual+redstone как fallback если Create нет. (Требует Create jar в dev classpath.)
+
+## Баг 3 — coil коричневый прямоугольник — ИСПРАВЛЕНО (2026-11-30)
+**ФИКС РЕАЛИЗОВАН:** coil/knot рендерятся `RenderType.solid()` (block atlas — baked-модели несут atlas UV; прежний entityCutoutNoCull(standalone) сэмплировал чужую область = коричневый куб); coil scroll через CoilScrollConsumer (UV-remap winch_coil→winch_coil_scroll, математика AbstractPulleyRenderer.scrollCoil, offset=накопленная дельта длины); scroll-спрайт ститчится stitch-only partial winch_coil_scroll.json + RegisterAdditional (Forge 1.20.1 НЕ читает mod-namespace atlases/*.json и не имеет TextureStitchEvent.Pre — проверено по байткоду). Текстуры побайтово идентичны первоисточнику (SHA-256 verify). knot.json texture_size восстановлен [32,32] (оригинал). build ✅.
+**Первоисточник:** катушка = отдельная модель `rope_coil.json` + ОТДЕЛЬНАЯ текстура **winch_coil.png 16×16** + **winch_coil_scroll.png 16×32** (SpriteShift ROPE_WINCH_COIL: winch_coil→winch_coil_scroll). scrollCoil (AbstractPulleyRenderer) сдвигает V. Сегмент верёвки = rope.json + **rope_particle.png 16×16 RGB** (RenderType.solid). knot = winch.png texture_size[32,32] (u14..16→px14..16).
+**Причина:** коричневый куб = UV катушки сэмплируют не ту область атласа (winch.png 32×32 вместо winch_coil.png 16×16, или нет scroll-текстуры/SpriteShift не зарегистрирован). Смешение UV-пространств [16,32] vs [32,32].
+**ФИКС:** coil-модель ссылается на отдельную winch_coil.png (16×16), зарегистрировать SpriteShift winch_coil→winch_coil_scroll (16×32), scrollCoil прокрутка. Проверить texture_size/UV каждого модели (rope_particle RGB, knot winch[32,32]). Скачать правильные текстуры из первоисточника.
+
+## Баг 5 — rope не рендерится phys-to-phys — ИСПРАВЛЕНО (2026-11-30)
+**ФИКС РЕАЛИЗОВАН:** BER владельца на корабле переводит world-геометрию в ship-local через `ClientShip.getRenderTransform().getWorldToShip()` (inverse render pose оригинала) + conjugate rotation knot + камера в ship-space + свет в shipyard-координатах; клиентский strand-реестр по позиции владельца не зависит от BE-резолва в main world (S2C NEAR-снапшот создаёт strand и для корабельного владельца — пакет не дропается, проверено по коду); getViewDistance=maxLength+16, shouldRenderOffScreen=true, bbox inflate maxLength+16. Рендер статик/физ концов единообразен. build ✅.
+**Первоисточник:** рендерит ТОЛЬКО BER владельца (strandOwner=true), точки ГЛОБАЛЬНЫЕ, inverse-pose трансформ (containingPose.transformPositionInverse + orientation.premul(conjugate)). Пакет резолвится через `level.getBlockEntity(ownerPos)` — работает в Sable (plots в том же уровне), но **VS2 корабли = отдельное измерение** → level.getBlockEntity(ownerPos) в основном мире НЕ находит корабельный BE → пакет дропается → client strand не создаётся. getRenderBoundingBox = rope.getBounds().inflate(3) + shouldRenderOffScreen=true.
+**ФИКС:** (а) доставка strand-данных владельцу на корабле (резолв BE через ship dimension/shipyard, или level-wide render pass не зависящий от owner BE в main world); (б) getRenderBoundingBox по всем точкам + shouldRenderOffScreen; (в) трансформ концов через позу корабля (ClientShip.getRenderTransform inverse + conjugate orientation); (г) синк OwnStrand на клиент + тик интерполяции. Рендерить независимо от того статик/физ концы.
+
+## Порядок фиксов
+1. ~~Баг 7 Handle (непрерывные силы + режимы + swing + сила)~~ — **ИСПРАВЛЕНО (2026-11-30)**, Вариант A реализован.
+2. ~~Баг 6 Rope stretch (жёсткий max-distance)~~ — **ИСПРАВЛЕНО (2026-11-30)**.
+3. ~~Баг 3+5 Rope render (coil текстуры + phys-to-phys)~~ — **ИСПРАВЛЕНО (2026-11-30)**.
+4. ~~Баг 4 Create kinetic (optional Create dep)~~ — **ИСПРАВЛЕНО (2026-11-30)**, optional Create 0.5.1.f (Modrinth maven), kinetic block/BE + manual/redstone fallback.
+Каждый: build + forge-reviewer + smoke.
+
+## VS2 continuous-force рецепт (verified, Lemma mb1b4a24a7083/md93fc7283055)
+**Вариант A (рекомендуется, работает на ЛЮБОМ бэкенде Krunch Classic):** attachment `ShipPhysicsListener` + `ServerTickListener`:
+```java
+class HandleAttachment implements ShipPhysicsListener, ServerTickListener {
+  volatile Vector3dc goalWorld;          // обновляется onServerTick (20Hz game thread)
+  Vector3dc localAnchor;                 // shipyard точка крепления
+  double stiffness=240, damping=30, maxForce=1e5;
+  onServerTick() { goalWorld = computeGoal(); }   // game thread
+  physTick(PhysShip ps, PhysLevel pl) {           // 60Hz physics thread
+    Vector3d pointWorld = ps.getTransform().getShipToWorld().transformPosition(localAnchor, new Vector3d());
+    Vector3d r = new Vector3d(pointWorld).sub(ps.getTransform().getPositionInWorld()); // CoM world
+    Vector3d vPoint = new Vector3d(ps.getVelocity()).add(new Vector3d(ps.getAngularVelocity()).cross(r)); // скорость ТОЧКИ
+    Vector3d F = new Vector3d(goalWorld).sub(pointWorld).mul(stiffness).sub(vPoint.mul(damping)); // F=k*(goal-pos)-c*v
+    if (F.lengthSquared() > maxForce*maxForce) F.normalize().mul(maxForce);
+    ps.applyWorldForce(F, pointWorld);   // pos НЕ null (Kotlin non-null)
+  }
+}
+```
+D-термин ОБЯЗАН использовать скорость точки v+ω×r (иначе угловая нестабильность). Паттерн Eureka EurekaShipControl. Регистрация ship.setAttachment/getOrPutAttachment. 2.3: ShipForcesInducer.applyForces каждый physTick (через compat proxy, legacy applyInvariantForceToPos = world force at pos).
+**Вариант B (rope/лимит длины):** VSDistanceJoint(shipId, VSJointPose(localAnchor,q), null/*мир*/, VSJointPose(goalWorld,q), maxForceTorque, compliance, minDistance=null, maxDistance=len) + gtpa.updateJoint(VSJointAndId(id, updated)) каждый тик для движущейся цели. Krunch Classic = жёсткий distance-constraint (slack maxDistance, мягкость compliance=1/k). VSD6Joint PD drive требует PhysX (не дефолт) → НЕ использовать.
+**Важно:** VS2 НЕ имеет impulse-методов; GTPA.applyWorldForce = сила на ОДИН следующий physTick (очередь опустошается). Непрерывность = attachment.physTick каждый тик (вариант A), НЕ разовый GTPA. VSJointMaxForceTorque = лимит РАЗРЫВА joint, не мотора.
+**Тики:** VS2 физика 60Hz отдельный async thread; goal с game tick 20Hz (volatile). Интерполяция goal внутри attachment по delta опционально.

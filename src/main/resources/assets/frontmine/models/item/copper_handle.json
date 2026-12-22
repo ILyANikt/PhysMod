@@ -1,0 +1,6 @@
+{
+  "parent": "frontmine:block/handle/item",
+  "textures": {
+    "0": "frontmine:block/handle/copper_handle"
+  }
+}

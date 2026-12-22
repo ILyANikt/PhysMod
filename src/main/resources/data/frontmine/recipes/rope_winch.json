@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "I",
+    "H",
+    "S"
+  ],
+  "key": {
+    "I": { "item": "minecraft:iron_ingot" },
+    "H": { "item": "minecraft:iron_ingot" },
+    "S": { "item": "minecraft:iron_block" }
+  },
+  "result": {
+    "item": "frontmine:rope_winch",
+    "count": 1
+  }
+}
