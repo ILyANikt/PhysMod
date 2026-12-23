@@ -59,6 +59,15 @@ public class MapgenGenerationScreen extends Screen {
     private static final int BTN_H = 12;
     private static final int CELL_W = 26;
     private static final int CELL_GAP = 3;
+    /** 13.8: armed confirmation button width (matches {@code MapgenLibraryScreen} REMOVE_CONFIRM_W). */
+    private static final int CONFIRM_W = 34;
+    /** 13.8: landmark add mirror selector — serials sent in the packet / lang keys shown (0..2). */
+    private static final String[] MIRROR_SERIALS = {"none", "left_right", "front_back"};
+    private static final String[] MIRROR_KEYS = {
+            "gui.frontmine.mapgenlib.mirror.none",
+            "gui.frontmine.mapgenlib.mirror.left_right",
+            "gui.frontmine.mapgenlib.mirror.front_back"
+    };
 
     private static final int TAB_BUDGETS = 0;
     private static final int TAB_PACING = 1;
@@ -109,6 +118,10 @@ public class MapgenGenerationScreen extends Screen {
     @Nullable
     private EditTarget editTarget;
     private boolean canEdit;
+    // 13.8: landmarks-tab "add" draft (template/rotation/mirror only — the server resolves the position).
+    private String lmAddTemplate = "";
+    private int lmAddRotSteps;
+    private int lmAddMirrorIdx;
 
     // --- geometry ---
     private int panelLeft;
@@ -196,6 +209,25 @@ public class MapgenGenerationScreen extends Screen {
         for (final var zw : s.zoneWeights()) {
             this.zoneWeights.computeIfAbsent(zw.zone(), k -> new LinkedHashMap<>()).put(zw.templateId(), zw.weight());
         }
+        normalizeLandmarkAdd();
+    }
+
+    /** 13.8: keeps the landmarks-tab add draft on a valid LANDMARK-role template (or "" when none). */
+    private void normalizeLandmarkAdd() {
+        if (!this.lmAddTemplate.isEmpty()) {
+            for (final GenTemplate t : this.templates) {
+                if (t.id().equals(this.lmAddTemplate) && TemplateRole.LANDMARK.serialName().equals(t.role())) {
+                    return;
+                }
+            }
+        }
+        this.lmAddTemplate = "";
+        for (final GenTemplate t : this.templates) {
+            if (TemplateRole.LANDMARK.serialName().equals(t.role())) {
+                this.lmAddTemplate = t.id();
+                return;
+            }
+        }
     }
 
     /** In-place refresh from the S2C opener — preserves seed text, tab, quota zone, slider draft, editor. */
@@ -220,6 +252,27 @@ public class MapgenGenerationScreen extends Screen {
         }
         if (this.zoneWeightView != null && !zoneNames().contains(this.zoneWeightView)) {
             this.zoneWeightView = null;
+        }
+        // N-4 (13.8 audit): drop an armed confirm whose target vanished in the refresh.
+        if (this.pendingConfirm != null) {
+            if (this.pendingConfirm.startsWith("lm:")) {
+                final String name = this.pendingConfirm.substring(3);
+                boolean found = false;
+                for (final LandmarkInfo l : this.landmarks) {
+                    if (l.name().equals(name)) {
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    this.pendingConfirm = null;
+                }
+            } else if (this.pendingConfirm.startsWith("map:")) {
+                final String id = this.pendingConfirm.substring(4);
+                if (!this.mapIds.contains(id)) {
+                    this.pendingConfirm = null;
+                }
+            }
         }
         rebuildList();
         refreshWidgetLabels();
@@ -993,11 +1046,13 @@ public class MapgenGenerationScreen extends Screen {
                 }
                 case TAB_ZONES -> {
                     final String zq = MapgenGenerationScreen.this.zoneQuotaView;
-                    if (zq == null) {
+                    final String za = MapgenGenerationScreen.this.zoneAllowView;
+                    final String zw = MapgenGenerationScreen.this.zoneWeightView;
+                    if (zq == null && za == null && zw == null) {
                         for (final ZoneInfo z : MapgenGenerationScreen.this.zones) {
                             addEntry(new GenRow(RowKind.ZONE, z.zone(), z));
                         }
-                    } else {
+                    } else if (zq != null) {
                         // L-1: per-zone template-quota editor — header (click = back) + one row per
                         // library template, then any persisted quota whose template left the library.
                         addEntry(new GenRow(RowKind.ZONE_QUOTA_HEADER, zq, null));
@@ -1014,11 +1069,55 @@ public class MapgenGenerationScreen extends Screen {
                                 addEntry(new GenRow(RowKind.ZONE_TPL_QUOTA, id, null));
                             }
                         }
+                    } else if (za != null) {
+                        // 13.8: per-zone template whitelist editor — header (click = back) + one row
+                        // per library template, then any persisted allow whose template left the library.
+                        addEntry(new GenRow(RowKind.ZONE_ALLOW_HEADER, za, null));
+                        final Set<String> allowed =
+                                MapgenGenerationScreen.this.zoneAllows.getOrDefault(za, Set.of());
+                        final java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
+                        for (final GenTemplate t : MapgenGenerationScreen.this.templates) {
+                            if (seen.add(t.id())) {
+                                addEntry(new GenRow(RowKind.ZONE_ALLOW_ROW, t.id(), null));
+                            }
+                        }
+                        for (final String id : allowed) {
+                            if (seen.add(id)) {
+                                addEntry(new GenRow(RowKind.ZONE_ALLOW_ROW, id, null));
+                            }
+                        }
+                        if (!allowed.isEmpty()) {
+                            addEntry(new GenRow(RowKind.ZONE_ALLOW_CLEAR, "*", null));
+                        }
+                    } else {
+                        // 13.8: per-zone weight-override editor — header (click = back) + one row per
+                        // library template, then any persisted override whose template left the library.
+                        addEntry(new GenRow(RowKind.ZONE_WEIGHT_HEADER, zw, null));
+                        final Map<String, Double> weights =
+                                MapgenGenerationScreen.this.zoneWeights.getOrDefault(zw, Map.of());
+                        final java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
+                        for (final GenTemplate t : MapgenGenerationScreen.this.templates) {
+                            if (seen.add(t.id())) {
+                                addEntry(new GenRow(RowKind.ZONE_WEIGHT_ROW, t.id(), null));
+                            }
+                        }
+                        for (final String id : weights.keySet()) {
+                            if (seen.add(id)) {
+                                addEntry(new GenRow(RowKind.ZONE_WEIGHT_ROW, id, null));
+                            }
+                        }
                     }
                 }
                 case TAB_LANDMARKS -> {
+                    addEntry(new GenRow(RowKind.LANDMARK_ADD_ROW, "+add", null));
                     for (final LandmarkInfo l : MapgenGenerationScreen.this.landmarks) {
                         addEntry(new GenRow(RowKind.LANDMARK, l.name(), l));
+                    }
+                }
+                case TAB_MAPS -> {
+                    addEntry(new GenRow(RowKind.MAP_CREATE_ROW, "+create", null));
+                    for (final String id : MapgenGenerationScreen.this.mapIds) {
+                        addEntry(new GenRow(RowKind.MAP_ROW, id, null));
                     }
                 }
                 default -> {
@@ -1027,7 +1126,11 @@ public class MapgenGenerationScreen extends Screen {
         }
     }
 
-    private enum RowKind { TEMPLATE, ROLE_QUOTA, ZONE, LANDMARK, QUOTA_HEADER, ZONE_TPL_QUOTA, ZONE_QUOTA_HEADER }
+    private enum RowKind {
+        TEMPLATE, ROLE_QUOTA, ZONE, LANDMARK, QUOTA_HEADER, ZONE_TPL_QUOTA, ZONE_QUOTA_HEADER,
+        ZONE_ALLOW_HEADER, ZONE_ALLOW_ROW, ZONE_ALLOW_CLEAR, ZONE_WEIGHT_HEADER, ZONE_WEIGHT_ROW,
+        LANDMARK_ADD_ROW, MAP_CREATE_ROW, MAP_ROW
+    }
 
     private final class GenRow extends ObjectSelectionList.Entry<GenRow> {
         private final RowKind kind;
@@ -1063,11 +1166,21 @@ public class MapgenGenerationScreen extends Screen {
             switch (this.kind) {
                 case TEMPLATE -> renderTemplate(graphics, left, top, width - 150);
                 case ROLE_QUOTA -> renderRoleQuota(graphics, left, top);
-                case ZONE -> renderZone(graphics, left, top, width - 160);
+                case ZONE -> renderZone(graphics, left, top, width - 6 * (CELL_W + CELL_GAP) - 8);
                 case LANDMARK -> renderLandmark(graphics, left, top, width);
                 case QUOTA_HEADER -> renderQuotaHeader(graphics, left, top, width);
                 case ZONE_TPL_QUOTA -> renderZoneTplQuota(graphics, left, top);
                 case ZONE_QUOTA_HEADER -> renderZoneQuotaHeader(graphics, left, top, width);
+                case ZONE_ALLOW_HEADER -> renderZoneViewHeader(graphics, left, top, width,
+                        "gui.frontmine.mapgengen.zones.allow_header");
+                case ZONE_WEIGHT_HEADER -> renderZoneViewHeader(graphics, left, top, width,
+                        "gui.frontmine.mapgengen.zones.weight_header");
+                case ZONE_ALLOW_ROW -> renderZoneAllowRow(graphics, left, top, width);
+                case ZONE_ALLOW_CLEAR -> renderZoneAllowClear(graphics, left, top, width);
+                case ZONE_WEIGHT_ROW -> renderZoneWeightRow(graphics, left, top, width);
+                case LANDMARK_ADD_ROW -> renderLandmarkAdd(graphics, left, top, width);
+                case MAP_CREATE_ROW -> renderMapCreateRow(graphics, left, top, width);
+                case MAP_ROW -> renderMapRow(graphics, left, top, width);
                 default -> {
                 }
             }
@@ -1122,12 +1235,133 @@ public class MapgenGenerationScreen extends Screen {
                     MapgenGenerationScreen.this.font.plainSubstrByWidth(line2.getString(), textW), left + 3, top + 15, 0x90A0B0, false);
             if (MapgenGenerationScreen.this.canEdit) {
                 final int by = top + 8;
-                int x = left + this.rowWidth - 3 * (CELL_W + CELL_GAP) - 4;
+                int x = left + this.rowWidth - 6 * (CELL_W + CELL_GAP) - 4;
                 drawRowBtn(g, x, by, CELL_W, "R", 0xFF55FF55);
                 x += CELL_W + CELL_GAP;
                 drawRowBtn(g, x, by, CELL_W, "B", 0xFF55AAFF);
                 x += CELL_W + CELL_GAP;
                 drawRowBtn(g, x, by, CELL_W, "T", 0xFFAA55FF); // L-1: per-zone template quotas
+                x += CELL_W + CELL_GAP;
+                drawRowBtn(g, x, by, CELL_W, "C", 0xFF55DDDD); // 13.8: zone class label
+                x += CELL_W + CELL_GAP;
+                drawRowBtn(g, x, by, CELL_W, "A", 0xFF55FFAA); // 13.8: zone template whitelist
+                x += CELL_W + CELL_GAP;
+                drawRowBtn(g, x, by, CELL_W, "W", 0xFFFFAA55); // 13.8: zone weight overrides
+            }
+        }
+
+        /** 13.8: header of a zone sub-view (allow / weight); click returns to the zone list. */
+        private void renderZoneViewHeader(final GuiGraphics g, final int left, final int top, final int width,
+                                          final String labelKey) {
+            final Component label = Component.translatable(labelKey, this.key);
+            g.fill(left, top + 4, left + width - 4, top + 4 + BTN_H, 0x66202428);
+            g.drawString(MapgenGenerationScreen.this.font,
+                    MapgenGenerationScreen.this.font.plainSubstrByWidth(label.getString(), width - 12),
+                    left + 6, top + 6, 0xFFDDAA55, false);
+        }
+
+        /** 13.8: one template of the zone whitelist editor (green = allowed, grey = not). */
+        private void renderZoneAllowRow(final GuiGraphics g, final int left, final int top, final int width) {
+            final String zone = MapgenGenerationScreen.this.zoneAllowView;
+            final boolean allowed = zone != null
+                    && MapgenGenerationScreen.this.zoneAllows.getOrDefault(zone, Set.of()).contains(this.key);
+            final Component text = Component.translatable(allowed
+                    ? "gui.frontmine.mapgengen.row.allow_on" : "gui.frontmine.mapgengen.row.allow_off", this.key);
+            g.drawString(MapgenGenerationScreen.this.font,
+                    MapgenGenerationScreen.this.font.plainSubstrByWidth(text.getString(), width - 8),
+                    left + 3, top + 9, allowed ? 0xFF80E080 : 0x909090, false);
+        }
+
+        /** 13.8: clears the whole zone whitelist (all templates allowed again). */
+        private void renderZoneAllowClear(final GuiGraphics g, final int left, final int top, final int width) {
+            final Component text = Component.translatable("gui.frontmine.mapgengen.zones.allow_clear");
+            g.drawString(MapgenGenerationScreen.this.font,
+                    MapgenGenerationScreen.this.font.plainSubstrByWidth(text.getString(), width - 8),
+                    left + 3, top + 9, 0xFFDDAA55, false);
+        }
+
+        /** 13.8: one template of the zone weight-override editor (override value or "-"). */
+        private void renderZoneWeightRow(final GuiGraphics g, final int left, final int top, final int width) {
+            final String zone = MapgenGenerationScreen.this.zoneWeightView;
+            final Double w = zone == null ? null
+                    : MapgenGenerationScreen.this.zoneWeights.getOrDefault(zone, Map.of()).get(this.key);
+            final String weightText = w == null ? "-" : fmtW(w);
+            final Component text = Component.translatable("gui.frontmine.mapgengen.row.zone_weight", this.key, weightText);
+            g.drawString(MapgenGenerationScreen.this.font,
+                    MapgenGenerationScreen.this.font.plainSubstrByWidth(text.getString(), width - 8),
+                    left + 3, top + 9, w == null ? 0x909090 : 0xFF80E080, false);
+        }
+
+        /** 13.8: landmarks-tab "add" row — T cycles the LANDMARK template, R rotates, M mirrors, "+" sends. */
+        private void renderLandmarkAdd(final GuiGraphics g, final int left, final int top, final int width) {
+            final String id = MapgenGenerationScreen.this.lmAddTemplate;
+            final String tplDisplay = id.isEmpty() ? "-" : id;
+            final int steps = MapgenGenerationScreen.this.lmAddRotSteps;
+            final int mirrorIdx = Math.floorMod(MapgenGenerationScreen.this.lmAddMirrorIdx, MIRROR_SERIALS.length);
+            final Component line1 = Component.translatable("gui.frontmine.mapgengen.landmarks.add",
+                    tplDisplay, steps * 90, Component.translatable(MIRROR_KEYS[mirrorIdx]));
+            g.drawString(MapgenGenerationScreen.this.font,
+                    MapgenGenerationScreen.this.font.plainSubstrByWidth(line1.getString(), width - 8),
+                    left + 3, top + 3, 0xFFE0E0E0, false);
+            final Component line2 = Component.translatable("gui.frontmine.mapgengen.landmarks.add_note");
+            g.drawString(MapgenGenerationScreen.this.font,
+                    MapgenGenerationScreen.this.font.plainSubstrByWidth(line2.getString(), width - 8),
+                    left + 3, top + 15, 0x90A0B0, false);
+            if (MapgenGenerationScreen.this.canEdit) {
+                final int by = top + 8;
+                int x = left + this.rowWidth - 4 * (CELL_W + CELL_GAP) - 4;
+                drawRowBtn(g, x, by, CELL_W, "T", 0xFF55AAFF);
+                x += CELL_W + CELL_GAP;
+                drawRowBtn(g, x, by, CELL_W, "R", 0xFF55FF55);
+                x += CELL_W + CELL_GAP;
+                drawRowBtn(g, x, by, CELL_W, "M", 0xFFDDAA55);
+                x += CELL_W + CELL_GAP;
+                drawRowBtn(g, x, by, CELL_W, "+", id.isEmpty() ? 0x707070 : 0xFF55FF55);
+            }
+        }
+
+        /** 13.8: maps-tab "create" row — click opens the new-map-id editor. */
+        private void renderMapCreateRow(final GuiGraphics g, final int left, final int top, final int width) {
+            final Component text = Component.translatable("gui.frontmine.mapgengen.maps.create");
+            g.drawString(MapgenGenerationScreen.this.font,
+                    MapgenGenerationScreen.this.font.plainSubstrByWidth(text.getString(), width - CELL_W - 12),
+                    left + 3, top + 9, 0xFF80E080, false);
+            if (MapgenGenerationScreen.this.canEdit) {
+                drawRowBtn(g, left + this.rowWidth - CELL_W - 4, top + 8, CELL_W, "+", 0xFF55FF55);
+            }
+        }
+
+        /** 13.8: one map row — "U" activates the map, "X" deletes it (two-click confirm; never the active map). */
+        private void renderMapRow(final GuiGraphics g, final int left, final int top, final int width) {
+            final String id = this.key;
+            final boolean active = id.equals(MapgenGenerationScreen.this.activeMapId);
+            final String text = active
+                    ? id + " " + Component.translatable("gui.frontmine.mapgengen.maps.active_mark").getString()
+                    : id;
+            g.drawString(MapgenGenerationScreen.this.font,
+                    MapgenGenerationScreen.this.font.plainSubstrByWidth(text, width - 2 * (CELL_W + CELL_GAP) - 8),
+                    left + 3, top + 9, active ? 0xFFE0E0E0 : 0xC0C0C0, false);
+            if (!MapgenGenerationScreen.this.canEdit) {
+                return;
+            }
+            final int by = top + 8;
+            // 13.8 audit: -6 leaves a 2px gap to the armed "OK?" button (delX = rowWidth - 4 - 34),
+            // which is 34px wide instead of CELL_W (26px) and starts 2px further left.
+            final int base = left + this.rowWidth - 2 * (CELL_W + CELL_GAP) - 6;
+            if (!active) {
+                drawRowBtn(g, base, by, CELL_W, "U", 0xFF55FF55);
+            }
+            final boolean armed = ("map:" + id).equals(MapgenGenerationScreen.this.pendingConfirm);
+            final int delW = armed ? CONFIRM_W : CELL_W;
+            final int delX = left + this.rowWidth - 4 - delW;
+            if (active) {
+                return;
+            }
+            if (armed) {
+                drawRowBtn(g, delX, by, CONFIRM_W, Component.translatable("gui.frontmine.mapgengen.confirm").getString(),
+                        0xFFFFAA00);
+            } else {
+                drawRowBtn(g, delX, by, CELL_W, "X", 0xFFFF5555);
             }
         }
 
@@ -1156,11 +1390,25 @@ public class MapgenGenerationScreen extends Screen {
 
         private void renderLandmark(final GuiGraphics g, final int left, final int top, final int width) {
             final LandmarkInfo l = this.landmark;
+            if (l == null) {
+                return; // N-6 (13.8 audit): mirror the mouseClicked null guard
+            }
             final Component line = Component.translatable("gui.frontmine.mapgengen.row.landmark",
                     l.name(), l.templateId(), l.x(), l.y(), l.z(), l.rotDeg(), l.mirror());
             g.drawString(MapgenGenerationScreen.this.font,
-                    MapgenGenerationScreen.this.font.plainSubstrByWidth(line.getString(), width - 8),
+                    MapgenGenerationScreen.this.font.plainSubstrByWidth(line.getString(), width - 44),
                     left + 3, top + 9, 0xC0C0C0, false);
+            if (MapgenGenerationScreen.this.canEdit) {
+                final boolean armed = ("lm:" + l.name()).equals(MapgenGenerationScreen.this.pendingConfirm);
+                final int w = armed ? CONFIRM_W : CELL_W;
+                final int x = left + this.rowWidth - 4 - w;
+                if (armed) {
+                    drawRowBtn(g, x, top + 8, CONFIRM_W,
+                            Component.translatable("gui.frontmine.mapgengen.confirm").getString(), 0xFFFFAA00);
+                } else {
+                    drawRowBtn(g, x, top + 8, CELL_W, "X", 0xFFFF5555);
+                }
+            }
         }
 
         private void renderQuotaHeader(final GuiGraphics g, final int left, final int top, final int width) {
@@ -1183,12 +1431,99 @@ public class MapgenGenerationScreen extends Screen {
                 MapgenGenerationScreen.this.cycleQuotaZone();
                 return true;
             }
-            if (this.kind == RowKind.ZONE_QUOTA_HEADER) {
-                MapgenGenerationScreen.this.closeZoneQuotas();
+            if (this.kind == RowKind.ZONE_QUOTA_HEADER || this.kind == RowKind.ZONE_ALLOW_HEADER
+                    || this.kind == RowKind.ZONE_WEIGHT_HEADER) {
+                MapgenGenerationScreen.this.closeZoneViews();
+                return true;
+            }
+            if (this.kind == RowKind.ZONE_ALLOW_ROW) {
+                final String zone = MapgenGenerationScreen.this.zoneAllowView;
+                if (zone != null) {
+                    final boolean allowed = MapgenGenerationScreen.this.zoneAllows
+                            .getOrDefault(zone, Set.of()).contains(this.key);
+                    MapgenGenerationScreen.this.pendingConfirm = null;
+                    MapgenGenerationScreen.this.send(C2SMapgenGenerationPacket.ACTION_ZONE_ALLOW,
+                            MapgenGenerationScreen.this.mapId, this.key, zone, "", "", 0,
+                            allowed ? 1 : 0, 0, 0, 0, C2SMapgenGenerationPacket.SEED_FALLBACK);
+                }
+                return true;
+            }
+            if (this.kind == RowKind.ZONE_ALLOW_CLEAR) {
+                final String zone = MapgenGenerationScreen.this.zoneAllowView;
+                if (zone != null) {
+                    MapgenGenerationScreen.this.pendingConfirm = null;
+                    MapgenGenerationScreen.this.send(C2SMapgenGenerationPacket.ACTION_ZONE_ALLOW,
+                            MapgenGenerationScreen.this.mapId, "*", zone, "", "", 0,
+                            0, 0, 0, 0, C2SMapgenGenerationPacket.SEED_FALLBACK);
+                }
+                return true;
+            }
+            if (this.kind == RowKind.ZONE_WEIGHT_ROW) {
+                final String zone = MapgenGenerationScreen.this.zoneWeightView;
+                if (zone != null) {
+                    MapgenGenerationScreen.this.editZoneWeight(this.key, zone);
+                }
+                return true;
+            }
+            if (this.kind == RowKind.MAP_CREATE_ROW) {
+                // 13.8: "+" cell at the right edge (full row height hit area).
+                if (mouseX >= this.rowLeft + this.rowWidth - CELL_W - 8) {
+                    MapgenGenerationScreen.this.openNewMapEditor();
+                }
+                return true;
+            }
+            if (this.kind == RowKind.MAP_ROW) {
+                final String id = this.key;
+                final boolean active = id.equals(MapgenGenerationScreen.this.activeMapId);
+                final int by = this.rowTop + 8;
+                if (mouseY < by || mouseY > by + BTN_H) {
+                    return true;
+                }
+                final int base = this.rowLeft + this.rowWidth - 2 * (CELL_W + CELL_GAP) - 6;
+                if (!active && mouseX >= base && mouseX < base + CELL_W) {
+                    MapgenGenerationScreen.this.pendingConfirm = null;
+                    MapgenGenerationScreen.this.send(C2SMapgenGenerationPacket.ACTION_MAP_USE,
+                            MapgenGenerationScreen.this.mapId, id, "", "", "", 0, 0, 0, 0, 0,
+                            C2SMapgenGenerationPacket.SEED_FALLBACK);
+                    return true;
+                }
+                if (!active) {
+                    final boolean armed = ("map:" + id).equals(MapgenGenerationScreen.this.pendingConfirm);
+                    final int delW = armed ? CONFIRM_W : CELL_W;
+                    final int dx = this.rowLeft + this.rowWidth - 4 - delW;
+                    if (mouseX >= dx && mouseX <= dx + delW) {
+                        if (armed) {
+                            MapgenGenerationScreen.this.pendingConfirm = null;
+                            MapgenGenerationScreen.this.send(C2SMapgenGenerationPacket.ACTION_MAP_DELETE,
+                                    MapgenGenerationScreen.this.mapId, id, "", "", "", 0, 0, 0, 0, 0,
+                                    C2SMapgenGenerationPacket.SEED_FALLBACK);
+                        } else {
+                            MapgenGenerationScreen.this.pendingConfirm = "map:" + id;
+                        }
+                    }
+                }
                 return true;
             }
             if (this.kind == RowKind.LANDMARK) {
-                return false;
+                final LandmarkInfo l = this.landmark;
+                if (l == null) {
+                    return true;
+                }
+                final boolean armed = ("lm:" + l.name()).equals(MapgenGenerationScreen.this.pendingConfirm);
+                final int by = this.rowTop + 8;
+                final int w = armed ? CONFIRM_W : CELL_W;
+                final int rx = this.rowLeft + this.rowWidth - 4 - w;
+                if (mouseX >= rx && mouseX <= rx + w && mouseY >= by && mouseY <= by + BTN_H) {
+                    if (armed) {
+                        MapgenGenerationScreen.this.pendingConfirm = null;
+                        MapgenGenerationScreen.this.send(C2SMapgenGenerationPacket.ACTION_LANDMARK_REMOVE,
+                                MapgenGenerationScreen.this.mapId, l.name(), "", "", "", 0, 0, 0, 0, 0,
+                                C2SMapgenGenerationPacket.SEED_FALLBACK);
+                    } else {
+                        MapgenGenerationScreen.this.pendingConfirm = "lm:" + l.name();
+                    }
+                }
+                return true;
             }
             final int by = this.rowTop + 8;
             if (mouseY < by || mouseY > by + BTN_H) {
@@ -1211,19 +1546,48 @@ public class MapgenGenerationScreen extends Screen {
                     }
                 }
                 case ZONE -> {
-                    final int base = this.rowLeft + this.rowWidth - 3 * (CELL_W + CELL_GAP) - 4;
-                    if (mouseX >= base && mouseX < base + CELL_W) {
-                        editZoneBudget(this.zone, true);
-                    } else if (mouseX >= base + CELL_W + CELL_GAP && mouseX < base + 2 * CELL_W + CELL_GAP) {
-                        editZoneBudget(this.zone, false);
-                    } else if (mouseX >= base + 2 * (CELL_W + CELL_GAP)
-                            && mouseX < base + 3 * CELL_W + 2 * CELL_GAP) {
-                        MapgenGenerationScreen.this.openZoneQuotas(this.zone.zone());
+                    // 13.8: 6 cells — R (rooms), B (blocks), T (template quotas), C (class), A (allow), W (weight).
+                    final int base = this.rowLeft + this.rowWidth - 6 * (CELL_W + CELL_GAP) - 4;
+                    if (mouseX < base) {
+                        return true;
+                    }
+                    final int cell = (int) ((mouseX - base) / (CELL_W + CELL_GAP));
+                    if (cell < 0 || cell > 5 || mouseX > base + cell * (CELL_W + CELL_GAP) + CELL_W) {
+                        return true;
+                    }
+                    switch (cell) {
+                        case 0 -> MapgenGenerationScreen.this.editZoneBudget(this.zone, true);
+                        case 1 -> MapgenGenerationScreen.this.editZoneBudget(this.zone, false);
+                        case 2 -> MapgenGenerationScreen.this.openZoneQuotas(this.zone.zone());
+                        case 3 -> MapgenGenerationScreen.this.editZoneClass(this.zone.zone());
+                        case 4 -> MapgenGenerationScreen.this.openZoneAllow(this.zone.zone());
+                        case 5 -> MapgenGenerationScreen.this.openZoneWeight(this.zone.zone());
+                        default -> {
+                        }
                     }
                 }
                 case ZONE_TPL_QUOTA -> {
                     if (mouseX >= this.rowLeft + this.rowWidth - CELL_W - 4) {
                         MapgenGenerationScreen.this.editZoneTemplateQuota(this.key);
+                    }
+                }
+                case LANDMARK_ADD_ROW -> {
+                    final int base = this.rowLeft + this.rowWidth - 4 * (CELL_W + CELL_GAP) - 4;
+                    if (mouseX < base) {
+                        return true;
+                    }
+                    final int cell = (int) ((mouseX - base) / (CELL_W + CELL_GAP));
+                    if (cell < 0 || cell > 3 || mouseX > base + cell * (CELL_W + CELL_GAP) + CELL_W) {
+                        return true;
+                    }
+                    switch (cell) {
+                        case 0 -> MapgenGenerationScreen.this.cycleLandmarkAddTemplate();
+                        case 1 -> MapgenGenerationScreen.this.lmAddRotSteps = (MapgenGenerationScreen.this.lmAddRotSteps + 1) & 3;
+                        case 2 -> MapgenGenerationScreen.this.lmAddMirrorIdx =
+                                Math.floorMod(MapgenGenerationScreen.this.lmAddMirrorIdx + 1, MIRROR_SERIALS.length);
+                        case 3 -> MapgenGenerationScreen.this.sendLandmarkAdd();
+                        default -> {
+                        }
                     }
                 }
                 default -> {
@@ -1315,12 +1679,112 @@ public class MapgenGenerationScreen extends Screen {
 
     private void openZoneQuotas(final String zone) {
         this.zoneQuotaView = zone;
+        this.zoneAllowView = null;
+        this.zoneWeightView = null;
         rebuildList();
     }
 
-    private void closeZoneQuotas() {
+    // ------------------------------------------------------------------
+    // 13.8: zone class / whitelist / weight-override editors (zones tab C / A / W cells)
+    // ------------------------------------------------------------------
+
+    /** Closes every zone sub-view (quota / allow / weight); the single header back-click path. */
+    private void closeZoneViews() {
         this.zoneQuotaView = null;
+        this.zoneAllowView = null;
+        this.zoneWeightView = null;
         rebuildList();
+    }
+
+    private void openZoneAllow(final String zone) {
+        this.zoneAllowView = zone;
+        this.zoneQuotaView = null;
+        this.zoneWeightView = null;
+        rebuildList();
+    }
+
+    private void openZoneWeight(final String zone) {
+        this.zoneWeightView = zone;
+        this.zoneQuotaView = null;
+        this.zoneAllowView = null;
+        rebuildList();
+    }
+
+    /** 13.8: edits the per-zone class label (empty clears it) through ACTION_ZONE_CLASS. */
+    private void editZoneClass(final String zone) {
+        final String current = this.zoneClasses.getOrDefault(zone, "");
+        openEditor(Component.translatable("gui.frontmine.mapgengen.edit.zone_class", zone).getString(),
+                current, false, value -> {
+                    send(C2SMapgenGenerationPacket.ACTION_ZONE_CLASS, this.mapId, value.trim(), zone, "", "",
+                            0, 0, 0, 0, 0, C2SMapgenGenerationPacket.SEED_FALLBACK);
+                });
+    }
+
+    /** 13.8: edits one per-zone template weight override (empty / negative removes it). */
+    private void editZoneWeight(final String templateId, final String zone) {
+        final Double current = this.zoneWeights.getOrDefault(zone, Map.of()).get(templateId);
+        openEditor(Component.translatable("gui.frontmine.mapgengen.edit.zone_weight", templateId, zone).getString(),
+                current == null ? "" : fmtW(current), true, value -> {
+                    final String text = value.trim();
+                    final double w;
+                    if (text.isEmpty() || "-1".equals(text)) {
+                        w = -1.0;
+                    } else {
+                        final Double parsed = parseDouble(text);
+                        // L-5 (13.8 audit): only empty/-1 removes; other negatives are rejected
+                        // client-side (the server treats ANY negative as remove).
+                        if (parsed == null || parsed < 0.0) {
+                            return;
+                        }
+                        w = parsed;
+                    }
+                    send(C2SMapgenGenerationPacket.ACTION_ZONE_WEIGHT, this.mapId, templateId, zone, "", "",
+                            w, 0, 0, 0, 0, C2SMapgenGenerationPacket.SEED_FALLBACK);
+                });
+    }
+
+    // ------------------------------------------------------------------
+    // 13.8: landmarks-tab add row + maps tab (create / use / delete)
+    // ------------------------------------------------------------------
+
+    /** 13.8: cycles the add-row template among library templates with role "landmark" (no-op if none). */
+    private void cycleLandmarkAddTemplate() {
+        final List<String> ids = new ArrayList<>();
+        for (final GenTemplate t : this.templates) {
+            if (TemplateRole.LANDMARK.serialName().equals(t.role()) && !ids.contains(t.id())) {
+                ids.add(t.id());
+            }
+        }
+        if (ids.isEmpty()) {
+            this.lmAddTemplate = "";
+            return;
+        }
+        final int idx = ids.indexOf(this.lmAddTemplate);
+        this.lmAddTemplate = ids.get((idx + 1) % ids.size());
+    }
+
+    /** 13.8: sends ACTION_LANDMARK_ADD — the server resolves the position (looked-at block / feet). */
+    private void sendLandmarkAdd() {
+        if (!this.canEdit || this.lmAddTemplate.isEmpty()) {
+            return;
+        }
+        final String mirror = MIRROR_SERIALS[Math.floorMod(this.lmAddMirrorIdx, MIRROR_SERIALS.length)];
+        final int rotDeg = (this.lmAddRotSteps & 3) * 90;
+        this.pendingConfirm = null;
+        send(C2SMapgenGenerationPacket.ACTION_LANDMARK_ADD, this.mapId, this.lmAddTemplate, "", mirror, "",
+                0, rotDeg, 0, 0, 0, C2SMapgenGenerationPacket.SEED_FALLBACK);
+    }
+
+    /** 13.8: opens the new-map-id editor (empty / sanitized-away ids are not sent). */
+    private void openNewMapEditor() {
+        openEditor(Component.translatable("gui.frontmine.mapgengen.maps.create_title").getString(), "", false,
+                value -> {
+                    final String v = value.trim();
+                    if (!v.isEmpty()) {
+                        send(C2SMapgenGenerationPacket.ACTION_MAP_CREATE, "", v, "", "", "",
+                                0, 0, 0, 0, 0, C2SMapgenGenerationPacket.SEED_FALLBACK);
+                    }
+                });
     }
 
     /** Edits one zone->template quota through the EXISTING fully-gated ACTION_SET_ZONE_QUOTA path. */

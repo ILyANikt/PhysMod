@@ -17,15 +17,20 @@ import com.physmod.mapgen.model.MapgenBudgets;
 import com.physmod.mapgen.model.PlacedNode;
 import com.physmod.mapgen.model.TemplateConnector;
 import com.physmod.mapgen.model.TemplateRole;
+import com.physmod.mapgen.network.C2SMapgenGenerationPacket;
+import com.physmod.mapgen.network.C2SMapgenLibraryPacket;
 import com.physmod.mapgen.network.S2COpenMapgenGenerationPacket;
 import com.physmod.mapgen.network.S2COpenMapgenGenerationPacket.BudgetInfo;
 import com.physmod.mapgen.network.S2COpenMapgenGenerationPacket.GenTemplate;
 import com.physmod.mapgen.network.S2COpenMapgenGenerationPacket.LandmarkInfo;
 import com.physmod.mapgen.network.S2COpenMapgenGenerationPacket.PlanInfo;
 import com.physmod.mapgen.network.S2COpenMapgenGenerationPacket.RoleQuota;
+import com.physmod.mapgen.network.S2COpenMapgenGenerationPacket.ZoneAllow;
+import com.physmod.mapgen.network.S2COpenMapgenGenerationPacket.ZoneClass;
 import com.physmod.mapgen.network.S2COpenMapgenGenerationPacket.ZoneInfo;
 import com.physmod.mapgen.network.S2COpenMapgenGenerationPacket.ZoneRoleQuota;
 import com.physmod.mapgen.network.S2COpenMapgenGenerationPacket.ZoneTemplateQuota;
+import com.physmod.mapgen.network.S2COpenMapgenGenerationPacket.ZoneWeight;
 import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.core.BlockPos;
@@ -103,6 +108,7 @@ public final class MapgenGenerationTest {
         g7ConfigWorkingCopy();
         g8ZoneCapsAndWireBounds();
         g9DivergenceLoadSkip();
+        g10Phase2Packets();
         System.out.println();
         System.out.println("MapgenGenerationTest: " + checks + " checks, " + failures + " failures");
         if (failures > 0) {
@@ -809,14 +815,33 @@ public final class MapgenGenerationTest {
         for (int i = 0; i < MapProject.MAX_QUOTA_ENTRIES; i++) {
             ztqs.add(new ZoneTemplateQuota("z" + (i / 128), "t" + (i % 128), 9));
         }
+        // 13.8: layout / dead-end ban / zone class+whitelist+weight detail at EVERY maximum.
+        final List<ZoneClass> zcs = new ArrayList<>();
+        final List<ZoneAllow> zas = new ArrayList<>();
+        final List<ZoneWeight> zws = new ArrayList<>();
+        for (int zi = 0; zi < MapProject.MAX_ZONES; zi++) {
+            zcs.add(new ZoneClass("z" + zi, "cls" + zi));
+            for (int ai = 0; ai < MapProject.MAX_ZONE_ALLOWED; ai++) {
+                zas.add(new ZoneAllow("z" + zi, "t" + ai));
+            }
+            for (int wi = 0; wi < TemplateLibrary.MAX_TEMPLATES; wi++) {
+                zws.add(new ZoneWeight("z" + zi, "t" + wi, wi / 10.0));
+            }
+        }
         final PlanInfo planInfo = new PlanInfo(42L, 10, 2, 5, 1, 100, true, true, 0, 0, 0, 10, 10, 10, "msg", false);
         final S2COpenMapgenGenerationPacket max = new S2COpenMapgenGenerationPacket(tpls, mapIds, "m0", "m0",
-                new BudgetInfo(64, 200000, 256, 4, false), zones, lms, rqs, zrqs, ztqs, planInfo, 256, 0, List.of());
+                new BudgetInfo(64, 200000, 256, 4, false), zones, lms, rqs, zrqs, ztqs, planInfo, 256, 0, List.of(),
+                "axial", true, zcs, zas, zws);
         final FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
         S2COpenMapgenGenerationPacket.encode(max, buf);
         final S2COpenMapgenGenerationPacket back = S2COpenMapgenGenerationPacket.decode(buf);
         check("G8 max-bounds encode/decode round-trip", max.equals(back) && buf.readableBytes() == 0);
         check("G8 zone-role bound == MAX_ZONES * roles", zrqs.size() == MapProject.MAX_ZONES * TemplateRole.values().length);
+        check("G8 13.8 layout/ban round-trip", "axial".equals(back.layoutMode()) && back.banDeadEnds());
+        check("G8 13.8 zone detail round-trip",
+                back.zoneClasses().size() == MapProject.MAX_ZONES
+                        && back.zoneAllows().size() == MapProject.MAX_ZONES * MapProject.MAX_ZONE_ALLOWED
+                        && back.zoneWeights().size() == MapProject.MAX_ZONES * TemplateLibrary.MAX_TEMPLATES);
         buf.release();
 
         // (g) decode REJECTS over-cap counts (the old client-kick path).
@@ -847,7 +872,38 @@ public final class MapgenGenerationTest {
             b.writeVarInt(0); // pendingJobs
             b.writeVarInt(65);
         }));
+        // 13.8: appended layout/zone-rule section bounds (+ non-finite weight rejection).
+        check("G8 decode rejects 33 zone classes", rejectsAppended(b -> b.writeVarInt(33)));
+        check("G8 decode rejects MAX_ZONE_ALLOWS+1 whitelists",
+                rejectsAppended(b -> b.writeVarInt(0).writeVarInt(MapProject.MAX_ZONES * MapProject.MAX_ZONE_ALLOWED + 1)));
+        check("G8 decode rejects MAX_ZONE_WEIGHTS+1 weights",
+                rejectsAppended(b -> b.writeVarInt(0).writeVarInt(0)
+                        .writeVarInt(MapProject.MAX_ZONES * TemplateLibrary.MAX_TEMPLATES + 1)));
+        check("G8 decode rejects non-finite zone weight", rejectsAppended(b -> b.writeVarInt(0).writeVarInt(0)
+                .writeVarInt(1).writeUtf("z", MapTemplate.MAX_ID_LEN).writeUtf("t", MapTemplate.MAX_ID_LEN)
+                .writeDouble(Double.NaN)));
         System.out.println("G8 zone caps: rule-only creation + fromTag capped, wireBound truncates, encode/decode bounds agree");
+    }
+
+    /**
+     * Minimal valid snapshot prefix up to (not including) the 13.8 appended section (layoutMode /
+     * banDeadEnds / zoneClasses / zoneAllows / zoneWeights); the consumer appends the field under test.
+     */
+    private static boolean rejectsAppended(final java.util.function.Consumer<FriendlyByteBuf> append) {
+        return rejectsDecode(b -> {
+            b.writeVarInt(0); // zones
+            b.writeVarInt(0); // landmarks
+            b.writeVarInt(0); // role quotas
+            b.writeVarInt(0); // zone-role quotas
+            b.writeVarInt(0); // zone-template quotas
+            b.writeBoolean(false); // no plan
+            b.writeVarInt(256); // blocksPerTick
+            b.writeVarInt(0); // pendingJobs
+            b.writeVarInt(0); // no warnings
+            b.writeUtf("default", 16); // layoutMode
+            b.writeBoolean(false); // banDeadEnds
+            append.accept(b);
+        });
     }
 
     /** Empty snapshot prefix up to (not including) the zone count; the consumer appends the field under test. */
@@ -872,6 +928,138 @@ public final class MapgenGenerationTest {
     // ------------------------------------------------------------------
     // G9 — 13.6 audit M-2: divergence diagnostic skips loads without groups
     // ------------------------------------------------------------------
+
+    // ------------------------------------------------------------------
+    // G10 — 13.8 Phase 2: C2S packet round-trips + decode bounds
+    // ------------------------------------------------------------------
+
+    private static void g10Phase2Packets() throws Exception {
+        // (a) generation packet: every action 0..21 (including the 13.8 actions 12..21) round-trips.
+        for (int action = 0; action <= 21; action++) {
+            final C2SMapgenGenerationPacket msg = new C2SMapgenGenerationPacket(action, "m0", "tpl1", "z0",
+                    "room", "grp", 2.5, 1, 2, 3, 4, 42L);
+            final FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+            C2SMapgenGenerationPacket.encode(msg, buf);
+            final C2SMapgenGenerationPacket back = C2SMapgenGenerationPacket.decode(buf);
+            check("G10 gen action " + action + " round-trip", msg.equals(back) && buf.readableBytes() == 0);
+            buf.release();
+        }
+        check("G10 gen action range 0..21",
+                C2SMapgenGenerationPacket.ACTION_SET_BUDGETS == 0
+                        && C2SMapgenGenerationPacket.ACTION_SET_LAYOUT == 12
+                        && C2SMapgenGenerationPacket.ACTION_SET_DEADEND_BAN == 13
+                        && C2SMapgenGenerationPacket.ACTION_LANDMARK_ADD == 14
+                        && C2SMapgenGenerationPacket.ACTION_LANDMARK_REMOVE == 15
+                        && C2SMapgenGenerationPacket.ACTION_MAP_CREATE == 16
+                        && C2SMapgenGenerationPacket.ACTION_MAP_USE == 17
+                        && C2SMapgenGenerationPacket.ACTION_MAP_DELETE == 18
+                        && C2SMapgenGenerationPacket.ACTION_ZONE_ALLOW == 19
+                        && C2SMapgenGenerationPacket.ACTION_ZONE_WEIGHT == 20
+                        && C2SMapgenGenerationPacket.ACTION_ZONE_CLASS == 21);
+        // (b) decode REJECTS action 22 and negative action.
+        check("G10 gen decode rejects action 22", rejectsGenAction(22));
+        check("G10 gen decode rejects action -1", rejectsGenAction(-1));
+        // (c) decode REJECTS non-finite weight and out-of-range bounded ints.
+        check("G10 gen decode rejects NaN weight", rejectsGenField(b -> b.writeDouble(Double.NaN)));
+        check("G10 gen decode rejects infinite weight", rejectsGenField(b -> b.writeDouble(Double.POSITIVE_INFINITY)));
+        check("G10 gen decode rejects n1 > 4_000_000", rejectsGenField(b -> {
+            b.writeDouble(1.0);
+            b.writeInt(5_000_000);
+        }));
+        check("G10 gen decode rejects n1 < -1", rejectsGenField(b -> {
+            b.writeDouble(1.0);
+            b.writeInt(-2);
+        }));
+
+        // (d) library packet: actions 0..5 round-trip including the new value field.
+        for (int action = 0; action <= 5; action++) {
+            final C2SMapgenLibraryPacket msg = new C2SMapgenLibraryPacket(action, "tpl1", 2, 1,
+                    action == C2SMapgenLibraryPacket.ACTION_SET_ZONE ? "z0" : "landmark");
+            final FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+            C2SMapgenLibraryPacket.encode(msg, buf);
+            final C2SMapgenLibraryPacket back = C2SMapgenLibraryPacket.decode(buf);
+            check("G10 lib action " + action + " round-trip", msg.equals(back) && buf.readableBytes() == 0);
+            buf.release();
+        }
+        check("G10 lib action constants", C2SMapgenLibraryPacket.ACTION_SET_ROLE == 4
+                && C2SMapgenLibraryPacket.ACTION_SET_ZONE == 5);
+        final C2SMapgenLibraryPacket legacy = new C2SMapgenLibraryPacket(C2SMapgenLibraryPacket.ACTION_REFRESH, "x", 0, 0);
+        check("G10 lib legacy 4-arg ctor defaults value empty", "".equals(legacy.value()));
+        // (e) library decode rejects action 6 / negative / bad rot / bad mirror.
+        check("G10 lib decode rejects action 6", rejectsLibAction(6));
+        check("G10 lib decode rejects action -1", rejectsLibAction(-1));
+        check("G10 lib decode rejects rot 4", rejectsLib(b -> {
+            b.writeByte(0);
+            b.writeUtf("t", MapTemplate.MAX_ID_LEN);
+            b.writeByte(4);
+        }));
+        check("G10 lib decode rejects mirror 3", rejectsLib(b -> {
+            b.writeByte(0);
+            b.writeUtf("t", MapTemplate.MAX_ID_LEN);
+            b.writeByte(0);
+            b.writeByte(3);
+        }));
+        System.out.println("G10 Phase 2 packets: 22 gen actions + 6 lib actions round-trip, decode bounds reject");
+    }
+
+    private static boolean rejectsGenAction(final int action) {
+        final FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+        buf.writeByte(action);
+        try {
+            C2SMapgenGenerationPacket.decode(buf);
+            return false;
+        } catch (final DecoderException expected) {
+            return true;
+        } finally {
+            buf.release();
+        }
+    }
+
+    /** Writes a valid generation header, then appends the field(s) from {@code afterHeader}. */
+    private static boolean rejectsGenField(final java.util.function.Consumer<FriendlyByteBuf> afterHeader) {
+        final FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+        buf.writeByte(0);
+        buf.writeUtf("m", MapTemplate.MAX_ID_LEN);
+        buf.writeUtf("i", MapTemplate.MAX_ID_LEN);
+        buf.writeUtf("z", MapTemplate.MAX_ID_LEN);
+        buf.writeUtf("r", 16);
+        buf.writeUtf("g", MapTemplate.MAX_ID_LEN);
+        afterHeader.accept(buf);
+        try {
+            C2SMapgenGenerationPacket.decode(buf);
+            return false;
+        } catch (final DecoderException expected) {
+            return true;
+        } finally {
+            buf.release();
+        }
+    }
+
+    private static boolean rejectsLibAction(final int action) {
+        final FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+        buf.writeByte(action);
+        try {
+            C2SMapgenLibraryPacket.decode(buf);
+            return false;
+        } catch (final DecoderException expected) {
+            return true;
+        } finally {
+            buf.release();
+        }
+    }
+
+    private static boolean rejectsLib(final java.util.function.Consumer<FriendlyByteBuf> prefix) {
+        final FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+        prefix.accept(buf);
+        try {
+            C2SMapgenLibraryPacket.decode(buf);
+            return false;
+        } catch (final DecoderException expected) {
+            return true;
+        } finally {
+            buf.release();
+        }
+    }
 
     private static void g9DivergenceLoadSkip() throws Exception {
         Path temp = null;

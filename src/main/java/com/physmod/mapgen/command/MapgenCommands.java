@@ -1786,7 +1786,17 @@ public final class MapgenCommands {
      */
     public static int runLandmarkAddForGui(final ServerPlayer sender, final String mapId, final String templateId,
                                            @Nullable final String nameArg, final int rotDeg, final String mirrorArg) {
+        // M-1 (13.8 audit): landmarks are part of mapgen state — gate like regen/clear.
+        if (!PhysModServerConfig.isMapgenEnabled()) {
+            sender.displayClientMessage(Component.translatable("command.frontmine.mapgen.disabled"), false);
+            return 0;
+        }
         final ServerLevel level = sender.serverLevel();
+        // L-1 (13.8 audit): explicit map existence guard (never rely on addLandmark's no-op).
+        if (!MapgenSavedData.get(level).hasMap(mapId)) {
+            sender.displayClientMessage(Component.translatable("command.frontmine.mapgen.map.not_found", mapId, mapId), false);
+            return 0;
+        }
         final String id = MapTemplate.sanitizeId(templateId);
         final TemplateLibrary lib = TemplateLibrary.get(level.getServer());
         final MapTemplate tpl = lib.loadTemplate(id);
@@ -1845,6 +1855,11 @@ public final class MapgenCommands {
 
     /** GUI LANDMARK REMOVE: the SAME registry mutator as {@code /fm mapgen landmark remove} (exact name). */
     public static int runLandmarkRemoveForGui(final ServerPlayer sender, final String mapId, final String name) {
+        // M-1 (13.8 audit): same mapgen-enabled gate as landmark add/regen/clear.
+        if (!PhysModServerConfig.isMapgenEnabled()) {
+            sender.displayClientMessage(Component.translatable("command.frontmine.mapgen.disabled"), false);
+            return 0;
+        }
         final String clean = name == null ? "" : name.trim();
         final MapgenSavedData data = MapgenSavedData.get(sender.serverLevel());
         if (clean.isEmpty() || clean.length() > StructureAnchorBlockEntity.MAX_NAME_LEN

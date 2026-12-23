@@ -346,7 +346,13 @@ tasks.register('mapgenGenerationTest', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'com.physmod.mapgen.gen.MapgenGenerationTest'
 }
-tasks.named('check') { dependsOn 'mapgenTest', 'mapgenZoneTest', 'elevatorTest', 'transferTest', 'moduleTransferTest', 'vsTransferTest', 'placerPumpTest', 'transferHardeningTest', 'mapgenGenerationTest' }
+tasks.register('mapgenLayoutTest', JavaExec) {
+    group = 'verification'
+    description = 'Headless 13.7 layout regression (DEFAULT byte-identity, RADIAL/AXIAL ordering, dead-end ban, persistence)'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.physmod.mapgen.gen.MapgenLayoutTest'
+}
+tasks.named('check') { dependsOn 'mapgenTest', 'mapgenZoneTest', 'elevatorTest', 'transferTest', 'moduleTransferTest', 'vsTransferTest', 'placerPumpTest', 'transferHardeningTest', 'mapgenGenerationTest', 'mapgenLayoutTest' }
 
 publishing {
     publications {

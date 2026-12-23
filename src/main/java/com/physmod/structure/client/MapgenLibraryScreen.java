@@ -70,6 +70,7 @@ public class MapgenLibraryScreen extends Screen {
     private LibraryEntry infoEntry;
     @Nullable
     private LibraryEntry editEntry;
+    private String draftRole = "";
 
     private int panelLeft;
     private int panelTop;
@@ -82,6 +83,12 @@ public class MapgenLibraryScreen extends Screen {
     private int infoY;
     private int infoW;
     private int infoH;
+    // Edit overlay geometry (recomputed in init; role cycle + zone edit, post-capture metadata fix).
+    private int editX;
+    private int editY;
+    private int editW;
+    private int editH;
+    private boolean listAttached;
 
     @Nullable
     private TemplateList list;
@@ -93,6 +100,14 @@ public class MapgenLibraryScreen extends Screen {
     private Button refreshBtn;
     @Nullable
     private Button mapBtn;
+    @Nullable
+    private Button editRoleBtn;
+    @Nullable
+    private EditBox editZoneBox;
+    @Nullable
+    private Button editApplyBtn;
+    @Nullable
+    private Button editCloseBtn;
 
     public MapgenLibraryScreen(final List<LibraryEntry> entries, final String activeMapId, final List<String> mapIds) {
         super(Component.translatable("gui.frontmine.mapgenlib.title"));
@@ -118,6 +133,7 @@ public class MapgenLibraryScreen extends Screen {
                 this.listTop, this.listBottom, ROW_H);
         this.list.setLeftPos(left + 8);
         this.addRenderableWidget(this.list);
+        this.listAttached = true;
         rebuildList();
 
         final int fy = top + this.panelH - 28;
@@ -158,6 +174,120 @@ public class MapgenLibraryScreen extends Screen {
         this.infoH = 80;
         this.infoX = left + (this.panelW - this.infoW) / 2;
         this.infoY = top + (this.panelH - this.infoH) / 2;
+
+        // Edit overlay (role cycle + zone edit): widgets are created once and toggled by
+        // syncEditWidgets() so a resize (re-init) keeps an open overlay consistent.
+        this.editW = Math.min(340, this.panelW - 24);
+        this.editH = 96;
+        this.editX = left + (this.panelW - this.editW) / 2;
+        this.editY = top + (this.panelH - this.editH) / 2;
+        this.editRoleBtn = Button.builder(editRoleLabel(), b -> cycleEditRole())
+                .bounds(this.editX + 8, this.editY + 30, this.editW - 16, 18).build();
+        this.editRoleBtn.active = this.canEdit;
+        this.addRenderableWidget(this.editRoleBtn);
+        this.editZoneBox = new EditBox(this.font, this.editX + 52, this.editY + 54, this.editW - 52 - 92, 16,
+                Component.translatable("gui.frontmine.mapgenlib.edit.zone"));
+        this.editZoneBox.setMaxLength(MapTemplate.MAX_ID_LEN);
+        this.editZoneBox.setHint(Component.translatable("gui.frontmine.mapgenlib.edit.zone_hint"));
+        if (this.editEntry != null) {
+            this.editZoneBox.setValue(this.editEntry.zone());
+        }
+        this.addRenderableWidget(this.editZoneBox);
+        this.editApplyBtn = Button.builder(Component.translatable("gui.frontmine.mapgenlib.edit.apply"),
+                b -> applyEditZone()).bounds(this.editX + this.editW - 88, this.editY + 52, 80, 18).build();
+        this.editApplyBtn.active = this.canEdit;
+        this.addRenderableWidget(this.editApplyBtn);
+        this.editCloseBtn = Button.builder(Component.translatable("gui.frontmine.mapgenlib.edit.close"),
+                b -> closeEdit()).bounds(this.editX + this.editW - 88, this.editY + 74, 80, 18).build();
+        this.addRenderableWidget(this.editCloseBtn);
+        refreshEditLabels();
+        syncEditWidgets();
+    }
+
+    /** Shows/hides the edit-overlay widgets and hides the template list while editing (modal). */
+    private void syncEditWidgets() {
+        final boolean show = this.editEntry != null;
+        if (this.editRoleBtn != null) {
+            this.editRoleBtn.visible = show;
+        }
+        if (this.editZoneBox != null) {
+            this.editZoneBox.visible = show;
+        }
+        if (this.editApplyBtn != null) {
+            this.editApplyBtn.visible = show;
+        }
+        if (this.editCloseBtn != null) {
+            this.editCloseBtn.visible = show;
+        }
+        if (this.list != null) {
+            if (show && this.listAttached) {
+                this.removeWidget(this.list);
+                this.listAttached = false;
+            } else if (!show && !this.listAttached) {
+                this.addRenderableWidget(this.list);
+                this.listAttached = true;
+            }
+        }
+    }
+
+    private void refreshEditLabels() {
+        if (this.editRoleBtn != null) {
+            this.editRoleBtn.setMessage(editRoleLabel());
+        }
+    }
+
+    private Component editRoleLabel() {
+        return Component.translatable("gui.frontmine.mapgenlib.edit.role_btn",
+                Component.translatable(TemplateRole.byName(this.draftRole).translationKey()));
+    }
+
+    private void openEdit(final LibraryEntry entry) {
+        this.editEntry = entry;
+        this.pendingRemoveId = null;
+        this.infoEntry = null;
+        this.draftRole = entry.role();
+        if (this.editZoneBox != null) {
+            this.editZoneBox.setValue(entry.zone());
+        }
+        this.setFocused(null);
+        refreshEditLabels();
+        syncEditWidgets();
+        rebuildList();
+    }
+
+    private void closeEdit() {
+        this.editEntry = null;
+        this.draftRole = "";
+        this.setFocused(null);
+        syncEditWidgets();
+        rebuildList();
+    }
+
+    /**
+     * Optimistic role cycle: the server applies + re-validates and answers with a full refresh.
+     * L-3 (13.8 audit): the refresh is authoritative — {@link #updateEntries} re-seeds
+     * {@link #draftRole} from the server value, so a rejected change (cooldown / landmark guard)
+     * snaps back to the real role as soon as the echo arrives.
+     */
+    private void cycleEditRole() {
+        if (this.editEntry == null || !this.canEdit) {
+            return;
+        }
+        final TemplateRole cur = TemplateRole.byName(this.draftRole);
+        final TemplateRole next = cur.nextInCycle();
+        this.draftRole = next.serialName();
+        MapgenNetwork.sendToServer(new C2SMapgenLibraryPacket(
+                C2SMapgenLibraryPacket.ACTION_SET_ROLE, this.editEntry.id(), 0, 0, this.draftRole));
+        refreshEditLabels();
+    }
+
+    private void applyEditZone() {
+        if (this.editEntry == null || this.editZoneBox == null || !this.canEdit) {
+            return;
+        }
+        final String value = this.editZoneBox.getValue().trim();
+        MapgenNetwork.sendToServer(new C2SMapgenLibraryPacket(
+                C2SMapgenLibraryPacket.ACTION_SET_ZONE, this.editEntry.id(), 0, 0, value));
     }
 
     /** In-place refresh from the S2C opener (preserves rot/mirror selection). */
@@ -169,6 +299,22 @@ public class MapgenLibraryScreen extends Screen {
         }
         if (this.infoEntry != null) {
             this.infoEntry = findEntry(this.infoEntry.id());
+        }
+        if (this.editEntry != null) {
+            this.editEntry = findEntry(this.editEntry.id());
+            if (this.editEntry == null) {
+                closeEdit();
+            } else {
+                // M-2 (13.8 audit): a background refresh must not clobber an in-progress zone edit
+                // (focused box whose text differs from the server value). Otherwise re-seed it.
+                this.draftRole = this.editEntry.role();
+                refreshEditLabels();
+                if (this.editZoneBox != null
+                        && !(this.editZoneBox.isFocused()
+                        && !this.editZoneBox.getValue().trim().equals(this.editEntry.zone()))) {
+                    this.editZoneBox.setValue(this.editEntry.zone());
+                }
+            }
         }
         rebuildList();
     }
@@ -284,6 +430,15 @@ public class MapgenLibraryScreen extends Screen {
 
     @Override
     public boolean mouseClicked(final double mouseX, final double mouseY, final int button) {
+        if (this.editEntry != null) {
+            // Modal: clicks inside the edit overlay reach its widgets; anything outside closes it.
+            if (mouseX >= this.editX && mouseX <= this.editX + this.editW
+                    && mouseY >= this.editY && mouseY <= this.editY + this.editH) {
+                return super.mouseClicked(mouseX, mouseY, button);
+            }
+            closeEdit();
+            return true;
+        }
         // The info overlay swallows clicks inside it (click anywhere on it to close).
         if (this.infoEntry != null && mouseX >= this.infoX && mouseX <= this.infoX + this.infoW
                 && mouseY >= this.infoY && mouseY <= this.infoY + this.infoH) {
@@ -295,6 +450,16 @@ public class MapgenLibraryScreen extends Screen {
 
     @Override
     public boolean keyPressed(final int keyCode, final int scanCode, final int modifiers) {
+        if (this.editEntry != null) {
+            if (keyCode == InputConstants.KEY_ESCAPE) {
+                closeEdit();
+                return true;
+            }
+            if (keyCode == InputConstants.KEY_RETURN && this.editZoneBox != null && this.editZoneBox.isFocused()) {
+                applyEditZone();
+                return true;
+            }
+        }
         if (keyCode == InputConstants.KEY_ESCAPE && this.infoEntry != null) {
             this.infoEntry = null;
             return true;
@@ -334,6 +499,18 @@ public class MapgenLibraryScreen extends Screen {
         graphics.fill(l - 1, b, r + 1, b + 1, 0xFF3A4A5A);
         graphics.fill(l - 1, t, l, b, 0xFF3A4A5A);
         graphics.fill(r, t, r + 1, b, 0xFF3A4A5A);
+        // Edit overlay modal panel (drawn before super.render so its widgets render on top).
+        if (this.editEntry != null) {
+            final int ex = this.editX;
+            final int ey = this.editY;
+            final int ew = this.editW;
+            final int eh = this.editH;
+            graphics.fill(ex, ey, ex + ew, ey + eh, 0xF8101418);
+            graphics.fill(ex, ey, ex + ew, ey + 1, 0xFF3A4A5A);
+            graphics.fill(ex, ey + eh - 1, ex + ew, ey + eh, 0xFF3A4A5A);
+            graphics.fill(ex, ey, ex + 1, ey + eh, 0xFF3A4A5A);
+            graphics.fill(ex + ew - 1, ey, ex + ew, ey + eh, 0xFF3A4A5A);
+        }
     }
 
     private static void drawSectionBox(final GuiGraphics g, final int x0, final int y0, final int x1, final int y1) {
@@ -361,15 +538,21 @@ public class MapgenLibraryScreen extends Screen {
                 left + this.panelW - 8 - this.font.width(mapInfo), top + 8, 0x90B0FF, false);
         graphics.drawString(this.font, Component.translatable("gui.frontmine.mapgenlib.count", this.entries.size()),
                 left + 8, top + 19, 0xA0A0A0, false);
-        if (this.entries.isEmpty()) {
+        if (this.entries.isEmpty() && this.editEntry == null) {
             final Component empty = Component.translatable("gui.frontmine.mapgenlib.empty");
             final String trimmed = this.font.plainSubstrByWidth(empty.getString(), this.panelW - 24);
             graphics.drawCenteredString(this.font, trimmed, left + this.panelW / 2,
                     (this.listTop + this.listBottom) / 2 - 4, 0x808080);
         }
+        if (this.editEntry != null) {
+            drawTrimmed(graphics, Component.translatable("gui.frontmine.mapgenlib.edit.title", this.editEntry.id()),
+                    this.editX + 8, this.editY + 6, this.editW - 16, 0xFFD080);
+            graphics.drawString(this.font, Component.translatable("gui.frontmine.mapgenlib.edit.zone"),
+                    this.editX + 8, this.editY + 58, 0xFFE0E0E0, false);
+        }
         if (this.infoEntry != null) {
             renderInfoOverlay(graphics);
-        } else if (this.canEdit && this.list != null) {
+        } else if (this.editEntry == null && this.canEdit && this.list != null) {
             // Row-button hover tooltips, drawn last so nothing overpaints them.
             for (final TemplateRow row : this.list.children()) {
                 row.renderHoverTooltip(graphics, mouseX, mouseY);
@@ -485,6 +668,10 @@ public class MapgenLibraryScreen extends Screen {
             return placeX() - BTN_GAP - BIND_W;
         }
 
+        private int editX() {
+            return bindX() - BTN_GAP - EDIT_W;
+        }
+
         @Override
         public void render(final GuiGraphics graphics, final int index, final int top, final int left,
                            final int width, final int height, final int mouseX, final int mouseY,
@@ -497,7 +684,7 @@ public class MapgenLibraryScreen extends Screen {
             } else if (hovered) {
                 graphics.fill(left, top, left + width, top + height, 0x22FFFFFF);
             }
-            final int textW = width - 168;
+            final int textW = width - 204;
             final String line1 = this.entry.id() + " [" + this.entry.role().toUpperCase(Locale.ROOT) + "] "
                     + (this.entry.zone().isEmpty() ? "" : "zone='" + this.entry.zone() + "'");
             graphics.drawString(MapgenLibraryScreen.this.font,
@@ -517,6 +704,8 @@ public class MapgenLibraryScreen extends Screen {
                 // L1 (13.5): module-binding surface — per-kind transfer toggles for this template.
                 drawRowBtn(graphics, bindX(), by, BIND_W,
                         Component.translatable("gui.frontmine.mapgenlib.bind").getString(), 0xFFDDAA55);
+                drawRowBtn(graphics, editX(), by, EDIT_W,
+                        Component.translatable("gui.frontmine.mapgenlib.edit").getString(), 0xFFAAFF);
                 if (armed()) {
                     drawRowBtn(graphics, removeX(), by, REMOVE_CONFIRM_W,
                             Component.translatable("gui.frontmine.mapgenlib.remove.confirm").getString(), 0xFFFFAA00);
@@ -538,6 +727,13 @@ public class MapgenLibraryScreen extends Screen {
             final int rx = removeX();
             if (mouseX >= rx && mouseX <= rx + removeWidth()) {
                 requestRemove(this.entry);
+                return true;
+            }
+            final int ex = editX();
+            if (mouseX >= ex && mouseX <= ex + EDIT_W) {
+                MapgenLibraryScreen.this.pendingRemoveId = null;
+                MapgenLibraryScreen.this.infoEntry = null;
+                openEdit(this.entry);
                 return true;
             }
             final int ix = infoX();
@@ -593,6 +789,12 @@ public class MapgenLibraryScreen extends Screen {
             if (mouseX >= bx && mouseX <= bx + BIND_W) {
                 graphics.renderTooltip(MapgenLibraryScreen.this.font,
                         Component.translatable("gui.frontmine.mapgenlib.bind.tooltip"), mouseX, mouseY);
+                return;
+            }
+            final int ex = editX();
+            if (mouseX >= ex && mouseX <= ex + EDIT_W) {
+                graphics.renderTooltip(MapgenLibraryScreen.this.font,
+                        Component.translatable("gui.frontmine.mapgenlib.edit.tooltip"), mouseX, mouseY);
             }
         }
     }
