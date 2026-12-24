@@ -4,6 +4,7 @@ import com.physmod.ambient.zone.AmbientZone;
 import com.physmod.ambient.zone.ZoneSet;
 import com.physmod.compat.decormod.DecorPropBridge;
 import com.physmod.config.PhysModServerConfig.CommandBlockPolicy;
+import com.physmod.lights.model.LightData;
 import com.physmod.lights.model.LightKeyframe;
 import com.physmod.mapgen.MapgenTransform;
 import com.physmod.mapgen.model.MapTemplate;
@@ -61,6 +62,7 @@ public final class ModuleTransferTest {
         partF();
         partG();
         partH();
+        partI();
         System.out.println();
         System.out.println("ModuleTransferTest: " + checks + " checks, " + failures + " failures");
         if (failures > 0) {
@@ -761,6 +763,149 @@ public final class ModuleTransferTest {
         } finally {
             raw.release();
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Part I — absolute keyframe rebase through the real capture -> place path (13.9d D1)
+    // ------------------------------------------------------------------
+
+    private static void partI() {
+        final BlockPos captureOrigin = new BlockPos(100, 64, 100);
+        final BlockPos placeOrigin = new BlockPos(500, 70, -200);
+        final LightKeyframe k0 = new LightKeyframe(40, "linear", 110, 65, 102, 30.0f, -12.0f, 5.0f,
+                "warm", 2.5f, 12.0f, 3.5f, 0.75f, 4.0f, 1.25f, 2.0f, 0.5f, 60.0f);
+        final List<LightKeyframe> sourceKfs = new ArrayList<>(List.of(k0));
+        final LightData light = LightData.builder("l1", "minecraft:overworld")
+                .anchorType(com.physmod.lights.model.LightAnchorType.STATIC)
+                .pos(105, 65, 102)
+                .group("grp")
+                .color("cyan").radius(2.0f).distance(16.0f).intensity(3.0f)
+                .atmosphere(0.9f).luminosity(2.0f)
+                .fade(8, 9).rotation(25.0f, 10.0f, -5.0f)
+                .stretch(1.5f, 2.0f, 0.8f).angle(75.0f)
+                .unloadWithChunk(false).ignoreFog(true).keyframeLoop(false)
+                .keyframes(sourceKfs)
+                .build();
+
+        // Real capture encoding: RelX/Y/Z relative to the capture origin + full Light tag.
+        final CompoundTag entry = LightHook.captureEntry(light, captureOrigin);
+        check("I capture RelX", entry.getDouble(LightHook.KEY_REL_X) == 5.0d);
+        check("I capture RelY", entry.getDouble(LightHook.KEY_REL_Y) == 1.0d);
+        check("I capture RelZ", entry.getDouble(LightHook.KEY_REL_Z) == 2.0d);
+        final CompoundTag lightTag = entry.getCompound(LightHook.KEY_LIGHT);
+        check("I captured Light X/Y/Z = capture center",
+                lightTag.getDouble("X") == 105.0d && lightTag.getDouble("Y") == 65.0d
+                        && lightTag.getDouble("Z") == 102.0d);
+        check("I captured keyframe stored absolute",
+                lightTag.getList("Keyframes", Tag.TAG_COMPOUND).getCompound(0).getDouble("X") == 110.0d
+                        && lightTag.getList("Keyframes", Tag.TAG_COMPOUND).getCompound(0).getDouble("Z") == 102.0d);
+        final CompoundTag frozenEntry = entry.copy();
+
+        // Headline expectations for the real place path (oldCenter = captured light XYZ, NOT placeOrigin+rel).
+        final LightData none = LightHook.materializeEntry(entry, placeOrigin, Rotation.NONE, Mirror.NONE,
+                "l1", "minecraft:overworld");
+        check("I NONE center", vec(none.x(), none.y(), none.z()).equals(new Vec3(505, 71, -198)));
+        check("I NONE keyframe (510,71,-198)",
+                vec(none.keyframes().get(0).x(), none.keyframes().get(0).y(), none.keyframes().get(0).z())
+                        .equals(new Vec3(510, 71, -198)));
+        final LightData cw90 = LightHook.materializeEntry(entry, placeOrigin, Rotation.CLOCKWISE_90, Mirror.NONE,
+                "l1", "minecraft:overworld");
+        check("I CW90 center", vec(cw90.x(), cw90.y(), cw90.z()).equals(new Vec3(498, 71, -195)));
+        check("I CW90 keyframe (498,71,-190)",
+                vec(cw90.keyframes().get(0).x(), cw90.keyframes().get(0).y(), cw90.keyframes().get(0).z())
+                        .equals(new Vec3(498, 71, -190)));
+
+        // All 12 rot x mirror combos against the independent oracle.
+        final Vec3 oldCenter = new Vec3(105, 65, 102);
+        final Vec3 kCenter = new Vec3(110, 65, 102);
+        int combos = 0;
+        for (final Rotation rot : Rotation.values()) {
+            for (final Mirror mir : Mirror.values()) {
+                final LightData got = LightHook.materializeEntry(entry, placeOrigin, rot, mir,
+                        "l1", "minecraft:overworld");
+                final Vec3 wantCenter = expectedPoint(new Vec3(5, 1, 2), Vec3.ZERO, rot.ordinal(), mir,
+                        new Vec3(placeOrigin.getX(), placeOrigin.getY(), placeOrigin.getZ()));
+                final Vec3 wantK = wantCenter.add(expectedPoint(kCenter, oldCenter, rot.ordinal(), mir, Vec3.ZERO)
+                        .subtract(oldCenter));
+                final LightKeyframe k = got.keyframes().get(0);
+                final Vec3 gotCenter = vec(got.x(), got.y(), got.z());
+                final Vec3 gotK = vec(k.x(), k.y(), k.z());
+                check("I combo center rot=" + rot + " mir=" + mir, close(gotCenter, wantCenter));
+                check("I combo keyframe rot=" + rot + " mir=" + mir, close(gotK, wantK));
+                // Light yaw convention: mirror flip first, then ADD CW rotation (keyframe yaw is absolute too).
+                float wantYaw = 25.0f;
+                float wantKfYaw = 30.0f;
+                if (mir == Mirror.LEFT_RIGHT) {
+                    wantYaw = 180.0f - wantYaw;
+                    wantKfYaw = 180.0f - wantKfYaw;
+                } else if (mir == Mirror.FRONT_BACK) {
+                    wantYaw = -wantYaw;
+                    wantKfYaw = -wantKfYaw;
+                }
+                wantYaw = net.minecraft.util.Mth.wrapDegrees(wantYaw + rot.ordinal() * 90.0f);
+                wantKfYaw = net.minecraft.util.Mth.wrapDegrees(wantKfYaw + rot.ordinal() * 90.0f);
+                check("I combo yaw rot=" + rot + " mir=" + mir, Math.abs(got.yaw() - wantYaw) < 1.0e-4);
+                check("I combo keyframe yaw rot=" + rot + " mir=" + mir, Math.abs(k.yaw() - wantKfYaw) < 1.0e-4);
+                check("I combo other params preserved rot=" + rot + " mir=" + mir,
+                        got.id().equals("l1") && got.dimension().equals("minecraft:overworld")
+                                && got.anchorType() == com.physmod.lights.model.LightAnchorType.STATIC
+                                && got.shipId() == -1L && got.group().equals("grp")
+                                && got.pitch() == 10.0f && got.roll() == -5.0f
+                                && k.durationTicks() == 40 && k.easing().equals("linear")
+                                && k.color().equals("warm") && k.radius() == 2.5f && k.distance() == 12.0f
+                                && k.intensity() == 3.5f && k.atmosphere() == 0.75f && k.luminosity() == 4.0f
+                                && k.pitch() == -12.0f && k.roll() == 5.0f
+                                && k.stretchX() == 1.25f && k.stretchY() == 2.0f && k.stretchZ() == 0.5f
+                                && k.angle() == 60.0f
+                                && !got.unloadWithChunk() && got.ignoreFog() && !got.keyframeLoop());
+                combos++;
+            }
+        }
+        check("I all 12 combos ran", combos == 12);
+
+        // Non-mutation: resolved LightData, source keyframe list, and the snapshot tag stay untouched.
+        check("I entry unchanged", entry.equals(frozenEntry));
+        check("I source keyframes unchanged",
+                sourceKfs.size() == 1 && sourceKfs.get(0) == k0 && k0.x() == 110.0d);
+        check("I resolved output independent", none.keyframes().get(0) != k0);
+
+        // Legacy snapshot compatibility: Light tag without X/Y/Z falls back to captureOrigin + rel.
+        final CompoundTag legacyEntry = frozenEntry.copy();
+        final CompoundTag legacyLight = legacyEntry.getCompound(LightHook.KEY_LIGHT);
+        legacyLight.remove("X");
+        legacyLight.remove("Y");
+        legacyLight.remove("Z");
+        final LightData legacy = LightHook.materializeEntry(legacyEntry, placeOrigin, Rotation.CLOCKWISE_90,
+                Mirror.NONE, "l1", "minecraft:overworld");
+        final LightKeyframe lk = legacy.keyframes().get(0);
+        // Legacy fallback equals the pre-fix center (place origin + rel) -> old placement-relative rebase.
+        check("I legacy fallback CW90 keyframe (198,65,-590)",
+                close(vec(lk.x(), lk.y(), lk.z()), new Vec3(198, 65, -590)));
+        check("I legacy center", close(vec(legacy.x(), legacy.y(), legacy.z()), new Vec3(498, 71, -195)));
+
+        // End-to-end through MapTemplate persistence: snapshot survives transferTag round-trip.
+        final CompoundTag lightsSub = new CompoundTag();
+        final ListTag entries = new ListTag();
+        entries.add(entry);
+        lightsSub.put(LightHook.KEY_LIGHTS, entries);
+        final MapTemplate tpl = new MapTemplate("d1rebase");
+        tpl.transferTag(new CompoundTag());
+        tpl.transferTag().put("lights", lightsSub);
+        final CompoundTag persisted = MapTemplate.fromTag(tpl.toTag()).transferTag()
+                .getCompound("lights").getList(LightHook.KEY_LIGHTS, Tag.TAG_COMPOUND).getCompound(0);
+        final LightData fromTpl = LightHook.materializeEntry(persisted, placeOrigin, Rotation.CLOCKWISE_90,
+                Mirror.NONE, "l1", "minecraft:overworld");
+        check("I persisted snapshot CW90 keyframe (498,71,-190)",
+                close(vec(fromTpl.keyframes().get(0).x(), fromTpl.keyframes().get(0).y(), fromTpl.keyframes().get(0).z()),
+                        new Vec3(498, 71, -190)));
+    }
+
+    private static Vec3 vec(final double x, final double y, final double z) {
+        return new Vec3(x, y, z);
+    }
+
+    private static boolean close(final Vec3 a, final Vec3 b) {
+        return Math.abs(a.x - b.x) < 1.0e-9 && Math.abs(a.y - b.y) < 1.0e-9 && Math.abs(a.z - b.z) < 1.0e-9;
     }
 
     private static ListTag entryList(final int n) {

@@ -99,6 +99,20 @@ public final class LightHook implements SubsystemTransferHook {
     // Capture
     // ------------------------------------------------------------------
 
+    /**
+     * Encodes one captured light exactly as stored in the snapshot: offsets relative to the capture
+     * origin plus the full unmutated {@link LightData#toTag()} payload (whose {@code X/Y/Z} are the
+     * absolute capture-time center used to rebase keyframes on placement).
+     */
+    public static CompoundTag captureEntry(final LightData materialized, final BlockPos captureOrigin) {
+        final CompoundTag entry = new CompoundTag();
+        entry.putDouble(KEY_REL_X, materialized.x() - captureOrigin.getX());
+        entry.putDouble(KEY_REL_Y, materialized.y() - captureOrigin.getY());
+        entry.putDouble(KEY_REL_Z, materialized.z() - captureOrigin.getZ());
+        entry.put(KEY_LIGHT, materialized.toTag());
+        return entry;
+    }
+
     @Override
     public void onCapture(final ServerLevel level, final List<AABB> bounds, final CompoundTag outSnapshot) {
         if (level == null || bounds == null || bounds.isEmpty()) {
@@ -121,11 +135,7 @@ public final class LightHook implements SubsystemTransferHook {
             if (materialized == null) {
                 continue; // VS_SHIP (VS2 lane) or unresolved dynamic target
             }
-            final CompoundTag entry = new CompoundTag();
-            entry.putDouble(KEY_REL_X, materialized.x() - origin.getX());
-            entry.putDouble(KEY_REL_Y, materialized.y() - origin.getY());
-            entry.putDouble(KEY_REL_Z, materialized.z() - origin.getZ());
-            entry.put(KEY_LIGHT, materialized.toTag());
+            final CompoundTag entry = captureEntry(materialized, origin);
             lights.add(entry);
         }
         if (!lights.isEmpty()) {
@@ -204,6 +214,59 @@ public final class LightHook implements SubsystemTransferHook {
     // Place
     // ------------------------------------------------------------------
 
+    /** New world center of a snapshot entry under the placement transform ({@code origin + T(rel)}). */
+    public static Vec3 placementCenter(final CompoundTag entry, final BlockPos origin,
+                                       final Rotation rotation, final Mirror mirror) {
+        final double[] t = MapgenTransform.transformOffset(
+                entry.getDouble(KEY_REL_X), entry.getDouble(KEY_REL_Y), entry.getDouble(KEY_REL_Z),
+                rotation, mirror);
+        return new Vec3(origin.getX() + t[0], origin.getY() + t[1], origin.getZ() + t[2]);
+    }
+
+    /**
+     * Absolute capture-time light center stored in the unmutated {@code Light} tag ({@code X/Y/Z});
+     * keyframes are absolute world positions relative to this center, not to the placement origin.
+     * Legacy snapshots without a usable {@code X/Y/Z} fall back to {@code fallbackCenter}.
+     */
+    public static Vec3 capturedCenter(final CompoundTag lightNbt, final Vec3 fallbackCenter) {
+        if (lightNbt != null && lightNbt.contains("X") && lightNbt.contains("Y") && lightNbt.contains("Z")) {
+            final double x = lightNbt.getDouble("X");
+            final double y = lightNbt.getDouble("Y");
+            final double z = lightNbt.getDouble("Z");
+            if (Double.isFinite(x) && Double.isFinite(y) && Double.isFinite(z)) {
+                return new Vec3(x, y, z);
+            }
+        }
+        return fallbackCenter;
+    }
+
+    /**
+     * Pure real place path for one snapshot entry: derives the old center from the captured tag,
+     * transforms keyframes into the placed center, allocates the given id/dimension and forces STATIC.
+     */
+    public static LightData materializeEntry(final CompoundTag entry, final BlockPos origin,
+                                             final Rotation rotation, final Mirror mirror,
+                                             final String targetId, final String dimension) {
+        final CompoundTag lightNbt = entry.getCompound(KEY_LIGHT);
+        final LightData template = LightData.fromTag(lightNbt);
+        final Vec3 rel = new Vec3(entry.getDouble(KEY_REL_X), entry.getDouble(KEY_REL_Y), entry.getDouble(KEY_REL_Z));
+        final Vec3 oldCenter = capturedCenter(lightNbt,
+                new Vec3(origin.getX() + rel.x, origin.getY() + rel.y, origin.getZ() + rel.z));
+        final Vec3 newCenter = placementCenter(entry, origin, rotation, mirror);
+        final List<LightKeyframe> keyframes = rotateKeyframes(
+                template.keyframes(), oldCenter, newCenter, rotation, mirror);
+        return template.toBuilder()
+                .id(targetId)
+                .dimension(dimension)
+                .anchorType(LightAnchorType.STATIC)
+                .shipId(-1L)
+                .pos(newCenter.x, newCenter.y, newCenter.z)
+                .rotation(MapgenTransform.transformYaw(template.yaw(), rotation, mirror),
+                        template.pitch(), template.roll())
+                .keyframes(keyframes)
+                .build();
+    }
+
     @Override
     public void onPlace(final ServerLevel level, final BlockPos origin, final Rotation rotation, final Mirror mirror,
                         final CompoundTag snapshot, final String mapId) {
@@ -218,33 +281,29 @@ public final class LightHook implements SubsystemTransferHook {
         final int count = Math.min(entries.size(), TransferBounds.MAX_TRANSFER_ENTRIES);
         for (int i = 0; i < count; i++) {
             final CompoundTag entry = entries.getCompound(i);
-            final Vec3 rel = new Vec3(entry.getDouble(KEY_REL_X), entry.getDouble(KEY_REL_Y), entry.getDouble(KEY_REL_Z));
-            final double[] t = MapgenTransform.transformOffset(rel.x, rel.y, rel.z, rotation, mirror);
-            final Vec3 world = new Vec3(origin.getX() + t[0], origin.getY() + t[1], origin.getZ() + t[2]);
+            final Vec3 world = placementCenter(entry, origin, rotation, mirror);
             if (TemplatePlacer.insideLandmarkHull(BlockPos.containing(world), landmarkHulls)) {
                 continue;
             }
-            items.add(new LightItem(entry.getCompound(KEY_LIGHT),
-                    new Vec3(origin.getX() + rel.x, origin.getY() + rel.y, origin.getZ() + rel.z), world,
-                    rotation, mirror));
+            items.add(new LightItem(entry, origin, world, rotation, mirror));
         }
         if (!items.isEmpty()) {
             TemplatePlacer.enqueueTransferJob(new LightPlaceJob(level, itemHull(items), items));
         }
     }
 
-    /** One pre-transformed light: template NBT + capture/place centers (id allocation happens on the tick). */
+    /** One pre-transformed light: snapshot entry + capture/place centers (id allocation happens on the tick). */
     private static final class LightItem {
-        final CompoundTag lightNbt;
-        final Vec3 oldCenter;
+        final CompoundTag snapshotEntry;
+        final BlockPos origin;
         final Vec3 newCenter;
         final Rotation rotation;
         final Mirror mirror;
 
-        LightItem(final CompoundTag lightNbt, final Vec3 oldCenter, final Vec3 newCenter,
+        LightItem(final CompoundTag snapshotEntry, final BlockPos origin, final Vec3 newCenter,
                   final Rotation rotation, final Mirror mirror) {
-            this.lightNbt = lightNbt;
-            this.oldCenter = oldCenter;
+            this.snapshotEntry = snapshotEntry;
+            this.origin = origin;
             this.newCenter = newCenter;
             this.rotation = rotation;
             this.mirror = mirror;
@@ -288,24 +347,15 @@ public final class LightHook implements SubsystemTransferHook {
         protected void processItem(final int i) {
             final LightItem item = this.items.get(i);
             try {
-                final LightData template = LightData.fromTag(item.lightNbt);
+                final LightData template = LightData.fromTag(item.snapshotEntry.getCompound(KEY_LIGHT));
                 final LightSavedData data = LightSavedData.get(this.level);
                 final String targetId = allocateUniqueLightId(data, template.id());
                 if (targetId == null) {
                     return;
                 }
-                final List<LightKeyframe> kfs = rotateKeyframes(
-                        template.keyframes(), item.oldCenter, item.newCenter, item.rotation, item.mirror);
-                final LightData materialized = template.toBuilder()
-                        .id(targetId)
-                        .dimension(this.level.dimension().location().toString())
-                        .anchorType(LightAnchorType.STATIC)
-                        .shipId(-1L)
-                        .pos(item.newCenter.x, item.newCenter.y, item.newCenter.z)
-                        .rotation(MapgenTransform.transformYaw(template.yaw(), item.rotation, item.mirror),
-                                template.pitch(), template.roll())
-                        .keyframes(kfs)
-                        .build();
+                final LightData materialized = materializeEntry(item.snapshotEntry, item.origin,
+                        item.rotation, item.mirror, targetId,
+                        this.level.dimension().location().toString());
                 if (data.upsert(materialized)) {
                     LightNetwork.sendToDimension(this.level, new S2CLightUpsertPacket(materialized));
                 }

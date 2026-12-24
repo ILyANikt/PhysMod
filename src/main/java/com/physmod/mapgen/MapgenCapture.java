@@ -48,7 +48,11 @@ import java.util.List;
  * the union of the anchor's {@code boundsBoxes} (expanded to include the anchor block itself). The
  * vanilla structure is captured over the whole hull, then {@link MapTemplate#applyVoidMask()} rewrites
  * every cell outside the union to {@code structure_void} — paste therefore only places the union boxes
- * and leaves the "dry" hull remainder untouched. Connectors/root offset/landmark name come from
+ * and leaves the "dry" hull remainder untouched. The union always covers the anchor block cell: when
+ * the anchor stands outside every box, its {@code 1x1x1} cell is added as an extra bounds box (so the
+ * anchor BE NBT, incl. {@code LootBindings}/{@code LightBindings}, survives the mask; transfer hooks
+ * do not duplicate those bindings); if the 64-box cap is then exhausted the capture fails explicitly
+ * before writing anything. Connectors/root offset/landmark name come from
  * the anchor; the template role is the explicit override, else LANDMARK for LANDMARK-role anchors,
  * else the anchor's own template type (growable kind); the zone priority is: explicit command/GUI
  * override → the anchor's own {@code zoneGroup} (when set) → the first non-empty connector zone →
@@ -160,7 +164,9 @@ public final class MapgenCapture {
     /**
      * Captures a template from the anchor's OWN multi-box bounds: hull AABB of the union of
      * {@code boundsBoxes}, void-masked outside the union (see class javadoc). The anchor block itself
-     * is always included in the hull so {@code rootOffset} stays non-negative.
+     * is always included in the hull so {@code rootOffset} stays non-negative, and its cell is always
+     * covered by the mask union (own {@code 1x1x1} box when outside every box; explicit failure when
+     * the bounds cap leaves no room).
      *
      * @param zoneOverride explicit zone, or null/blank to derive from the anchor's own zone group,
      *                     then the first non-empty connector zone, then the config default
@@ -174,10 +180,18 @@ public final class MapgenCapture {
         if (boxes.isEmpty()) {
             return Result.fail(Component.translatable("command.frontmine.mapgen.captureanchor.no_bounds"));
         }
+        final BlockPos anchorPos = anchor.getBlockPos();
+        // 13.9d: the union always covers the anchor cell (or the capture fails safely when the
+        // 64-box cap is exhausted and the cell is not already covered) - the anchor block and its
+        // BE NBT (LootBindings/LightBindings) must survive applyVoidMask, which hooks do not duplicate.
+        final List<AABB> effectiveBoxes = effectiveAnchorBounds(boxes, anchorPos);
+        if (effectiveBoxes == null) {
+            return anchorBoundsLimitFailure();
+        }
         // Overall hull of the union, expanded to include the anchor block.
         double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY, minZ = Double.POSITIVE_INFINITY;
         double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY, maxZ = Double.NEGATIVE_INFINITY;
-        for (final AABB box : boxes) {
+        for (final AABB box : effectiveBoxes) {
             minX = Math.min(minX, box.minX);
             minY = Math.min(minY, box.minY);
             minZ = Math.min(minZ, box.minZ);
@@ -185,7 +199,6 @@ public final class MapgenCapture {
             maxY = Math.max(maxY, box.maxY);
             maxZ = Math.max(maxZ, box.maxZ);
         }
-        final BlockPos anchorPos = anchor.getBlockPos();
         minX = Math.min(minX, anchorPos.getX());
         minY = Math.min(minY, anchorPos.getY());
         minZ = Math.min(minZ, anchorPos.getZ());
@@ -203,6 +216,19 @@ public final class MapgenCapture {
             return Result.fail(Component.translatable("command.frontmine.mapgen.capture_unloaded"));
         }
         final AABB region = new AABB(min, max.offset(1, 1, 1));
+        // 13.9d pre-validation (before ANY hook dispatch / world capture): every effective box must
+        // be representable in template-local space and inside the hull, so the capture can never be
+        // written with a dropped/truncated bounds box (the 64th box is never lost silently).
+        final List<AABB> localBounds = new ArrayList<>(effectiveBoxes.size());
+        for (final AABB box : effectiveBoxes) {
+            final AABB local = box.move(-min.getX(), -min.getY(), -min.getZ());
+            if (local.maxX <= local.minX || local.maxY <= local.minY || local.maxZ <= local.minZ
+                    || local.minX < 0.0d || local.minY < 0.0d || local.minZ < 0.0d
+                    || local.maxX > size.getX() || local.maxY > size.getY() || local.maxZ > size.getZ()) {
+                return anchorBoundsLimitFailure();
+            }
+            localBounds.add(local);
+        }
 
         // Zone: explicit override → anchor zone group (if set) → first non-empty connector zone
         // → configured default.
@@ -255,8 +281,12 @@ public final class MapgenCapture {
         TransferHooks.captureComplete(level, hookBounds);
 
         tpl.rootOffset(anchorPos.subtract(min));
-        for (final AABB box : boxes) {
-            tpl.addBoundsBox(box.move(-min.getX(), -min.getY(), -min.getZ()));
+        for (final AABB local : localBounds) {
+            if (!tpl.addBoundsBox(local)) {
+                // 13.9d defensive (unreachable after pre-validation): never write a template whose
+                // mask would diverge from the union.
+                return anchorBoundsLimitFailure();
+            }
         }
         // Connector offsets are already relative to this anchor's center — it IS the root.
         for (final StructureAnchorBlockEntity.Connector c : anchor.getConnectors()) {
@@ -278,6 +308,61 @@ public final class MapgenCapture {
     // ------------------------------------------------------------------
     // Shared pipeline pieces
     // ------------------------------------------------------------------
+
+    /**
+     * 13.9d: resolves the template bounds for an anchor capture. The anchor's own cell must always be
+     * part of the union so the void mask preserves the anchor block and its BE NBT
+     * ({@code LootBindings}/{@code LightBindings}) even when the anchor stands outside every
+     * {@code boundsBoxes} (the hull is already expanded to include it for {@code rootOffset}).
+     *
+     * <ul>
+     *   <li>Anchor cell covered by a box (cell-center semantics, same as
+     *       {@link MapTemplate#applyVoidMask()}) &#8594; the boxes are returned unchanged (normal
+     *       templates keep their exact bounds, and the 64-box maximum is not consumed).</li>
+     *   <li>Anchor cell outside every box &#8594; the boxes plus one {@code 1x1x1} box at the anchor
+     *       cell (the dry gap between boxes stays uncovered and is masked).</li>
+     *   <li>Anchor cell outside and {@link MapTemplate#MAX_BOUNDS_BOXES} boxes are already used
+     *       &#8594; {@code null}: the caller must fail explicitly before writing anything (the
+     *       64th box is never dropped/truncated).</li>
+     * </ul>
+     *
+     * <p>Note: the {@code 1x1x1} anchor cell is index-aligned with this list; its center is inside
+     * the box, so the union is identical whether evaluated on the wire boxes or the placement bounds.
+     */
+    @Nullable
+    static List<AABB> effectiveAnchorBounds(final List<AABB> boxes, final BlockPos anchorPos) {
+        if (boxes == null || boxes.isEmpty() || anchorPos == null) {
+            return null;
+        }
+        if (anchorCellCovered(boxes, anchorPos)) {
+            return new ArrayList<>(boxes);
+        }
+        if (boxes.size() >= MapTemplate.MAX_BOUNDS_BOXES) {
+            return null;
+        }
+        final List<AABB> out = new ArrayList<>(boxes.size() + 1);
+        out.addAll(boxes);
+        out.add(new AABB(anchorPos));
+        return out;
+    }
+
+    /** Cell-center containment (same semantics as {@link MapTemplate#applyVoidMask()}). */
+    static boolean anchorCellCovered(final List<AABB> boxes, final BlockPos cell) {
+        final double cx = cell.getX() + 0.5d;
+        final double cy = cell.getY() + 0.5d;
+        final double cz = cell.getZ() + 0.5d;
+        for (final AABB box : boxes) {
+            if (box.contains(cx, cy, cz)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Explicit safe failure for the bounds cap (existing error scheme; capture is not written). */
+    static Result anchorBoundsLimitFailure() {
+        return Result.fail(Component.translatable("message.frontmine.structure.wand.cap"));
+    }
 
     /**
      * Post-capture validation hints (yellow, non-fatal): empty connector types (should never happen
