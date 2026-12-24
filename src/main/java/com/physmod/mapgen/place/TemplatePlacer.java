@@ -189,7 +189,8 @@ public final class TemplatePlacer {
         if (level == null || level.isClientSide() || caps == null || caps.isEmpty()) {
             return;
         }
-        final CapJob job = new CapJob(level, mapId, new ArrayList<>(caps));
+        final List<AABB> landmarkHulls = MapgenSavedData.get(level).allLandmarkHulls();
+        final CapJob job = new CapJob(level, mapId, new ArrayList<>(caps), landmarkHulls);
         job.acquireTickets();
         QUEUE.add(job);
     }
@@ -1041,10 +1042,8 @@ public final class TemplatePlacer {
                     continue;
                 }
                 if (this.currentPositions == null) {
-                    // First visit: discard tracked entities, then reconstruct exactly the positions this
-                    // node placed (M-5). Only generated blocks are cleared — never terrain preserved via
-                    // structure_void nor player builds outside the placed footprint.
-                    discardEntities(node);
+                    // First visit: verify template availability BEFORE discarding tracked entities so a
+                    // missing/unreadable template leaves both blocks and entities untouched (no orphaning).
                     final MapTemplate tpl = templateFor(node);
                     this.currentPositions = tpl == null ? null : placedPositions(node, tpl);
                     this.posIndex = 0;
@@ -1057,6 +1056,9 @@ public final class TemplatePlacer {
                         this.nodeIndex++;
                         continue;
                     }
+                    // Only generated blocks/entities are cleared — never terrain preserved via
+                    // structure_void nor player builds outside the placed footprint.
+                    discardEntities(node);
                     // The anchor hull ticketed at acquire can be smaller than the full template footprint
                     // that placedPositions() reconstructs. Union the full rotated footprint now (server
                     // tick, reusing the already-loaded template) so no reconstructed position can stall on
@@ -1261,6 +1263,7 @@ public final class TemplatePlacer {
         final ServerLevel level;
         final String mapId;
         final List<com.physmod.mapgen.model.MapPlan.Cap> caps;
+        final List<AABB> landmarkHulls;
         final List<ChunkPos> ticketed = new ArrayList<>();
         final long ticketKey = NEXT_TICKET_KEY.getAndIncrement();
         /** S3: positions of plugs actually written, recorded into the map registry on finish(). */
@@ -1268,10 +1271,12 @@ public final class TemplatePlacer {
         int index;
         boolean done;
 
-        CapJob(final ServerLevel level, final String mapId, final List<com.physmod.mapgen.model.MapPlan.Cap> caps) {
+        CapJob(final ServerLevel level, final String mapId, final List<com.physmod.mapgen.model.MapPlan.Cap> caps,
+               final List<AABB> landmarkHulls) {
             this.level = level;
             this.mapId = mapId;
             this.caps = caps;
+            this.landmarkHulls = landmarkHulls;
         }
 
         @Override
@@ -1306,6 +1311,11 @@ public final class TemplatePlacer {
                 final BlockPos p = cap.pos();
                 if (!this.level.isLoaded(p)) {
                     return budget; // paused until loaded (L-4) — never silently skip
+                }
+                if (insideLandmarkHull(p, this.landmarkHulls)) {
+                    this.index++;
+                    budget--;
+                    continue;
                 }
                 final BlockState cur = this.level.getBlockState(p);
                 if (cur.isAir() || cur.canBeReplaced()) {

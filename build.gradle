@@ -352,7 +352,19 @@ tasks.register('mapgenLayoutTest', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'com.physmod.mapgen.gen.MapgenLayoutTest'
 }
-tasks.named('check') { dependsOn 'mapgenTest', 'mapgenZoneTest', 'elevatorTest', 'transferTest', 'moduleTransferTest', 'vsTransferTest', 'placerPumpTest', 'transferHardeningTest', 'mapgenGenerationTest', 'mapgenLayoutTest' }
+tasks.register('anchorMirrorRegressionTest', JavaExec) {
+    group = 'verification'
+    description = 'Headless anchor mirror/rotation regression test'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.physmod.structure.AnchorMirrorRegressionTest'
+}
+tasks.register('mapgenSeamRegressionTest', JavaExec) {
+    group = 'verification'
+    description = 'Headless 13.9a/b/e mapgen seam regression test'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.physmod.mapgen.gen.MapgenSeamRegressionTest'
+}
+tasks.named('check') { dependsOn 'mapgenTest', 'mapgenZoneTest', 'elevatorTest', 'transferTest', 'moduleTransferTest', 'vsTransferTest', 'placerPumpTest', 'transferHardeningTest', 'mapgenGenerationTest', 'mapgenLayoutTest', 'anchorMirrorRegressionTest', 'mapgenSeamRegressionTest' }
 
 publishing {
     publications {

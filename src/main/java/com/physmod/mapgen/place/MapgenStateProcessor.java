@@ -1,7 +1,10 @@
 package com.physmod.mapgen.place;
 
+import com.physmod.structure.StructureAnchorBlock;
+import com.physmod.structure.StructureAnchorBlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
@@ -66,10 +69,29 @@ public final class MapgenStateProcessor extends StructureProcessor {
         }
         final BlockState original = processedInfo.state();
         final BlockState corrected = correctState(original, rotation, mirror);
-        if (corrected == original) {
+        final CompoundTag nbt = stampAnchorTransform(original, processedInfo.nbt(), rotation, mirror);
+        if (corrected == original && nbt == processedInfo.nbt()) {
             return processedInfo;
         }
-        return new StructureTemplate.StructureBlockInfo(processedInfo.pos(), corrected, processedInfo.nbt());
+        return new StructureTemplate.StructureBlockInfo(processedInfo.pos(), corrected, nbt);
+    }
+
+    /**
+     * Stamps the real mapgen placement {@link Rotation} and {@link Mirror} onto a
+     * {@link StructureAnchorBlock}'s NBT copy once so {@link StructureAnchorBlockEntity} applies the
+     * exact reflection+rotation instead of inferring rotation-only from FACING. Never mutates the
+     * template's original {@link CompoundTag}.
+     */
+    @Nullable
+    static CompoundTag stampAnchorTransform(final BlockState state, @Nullable final CompoundTag nbt,
+                                            final Rotation rotation, final Mirror mirror) {
+        if (nbt == null || !(state.getBlock() instanceof StructureAnchorBlock)) {
+            return nbt;
+        }
+        final CompoundTag copy = nbt.copy();
+        copy.putInt(StructureAnchorBlockEntity.TAG_PENDING_MAPGEN_ROT, rotation.ordinal() & 3);
+        copy.putString(StructureAnchorBlockEntity.TAG_PENDING_MAPGEN_MIRROR, mirror.name());
+        return copy;
     }
 
     @Nullable

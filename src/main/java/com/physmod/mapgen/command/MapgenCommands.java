@@ -1512,7 +1512,9 @@ public final class MapgenCommands {
         final MapgenBudgets budgets = buildBudgets(data, mapId, maxRooms, maxBlocks, maxRadius, loopEdges);
         final MapPlanner.DockStats stats = new MapPlanner.DockStats();
         final MapPlan plan = MapPlanner.plan(level, lib, data, mapId, budgets, seed, stats, layoutOverride, banOverride);
-        data.setLastPlan(mapId, plan);
+        if (plan.connected) {
+            data.setLastPlan(mapId, plan);
+        }
         sendPlanSummary(source, plan, lib, stats, false);
         return 1;
     }
@@ -1559,7 +1561,22 @@ public final class MapgenCommands {
         }
         final TemplateLibrary lib = TemplateLibrary.get(level.getServer());
 
-        // 1) Clear previously-generated placed nodes of THIS map (NOT landmarks, NOT other maps'
+        // 1) Compute the plan FIRST (seed override, else last plan seed of THIS map, else fresh).
+        //    Refuse disconnected/invalid plans BEFORE enqueueClear so the world is never wiped on failure.
+        final MapPlan lastPlan = data.lastPlan(mapId);
+        final long seed = seedArg != null ? seedArg
+                : lastPlan != null ? lastPlan.seed
+                : level.getRandom().nextLong();
+        final MapgenBudgets budgets = buildBudgets(data, mapId, -1, -1, -1, -1);
+        final MapPlanner.DockStats stats = new MapPlanner.DockStats();
+        final MapPlan plan = MapPlanner.plan(level, lib, data, mapId, budgets, seed, stats, layoutOverride, banOverride);
+        if (!plan.connected) {
+            source.sendFailure(Component.literal(plan.validationMessage == null ? "disconnected" : plan.validationMessage));
+            return 0;
+        }
+        data.setLastPlan(mapId, plan);
+
+        // 2) Clear previously-generated placed nodes of THIS map (NOT landmarks, NOT other maps'
         //    generated nodes). M-5 (v0.1.49 audit): landmark protection is the union across ALL maps
         //    so this regen never erases a neighbouring map's landmark hull.
         final List<AABB> landmarkHulls = data.allLandmarkHulls();
@@ -1573,16 +1590,6 @@ public final class MapgenCommands {
         if (!toClear.isEmpty() || !seals.isEmpty()) {
             TemplatePlacer.enqueueClear(level, mapId, toClear, landmarkHulls, seals);
         }
-
-        // 2) Compute the plan (seed override, else last plan seed of THIS map, else fresh).
-        final MapPlan lastPlan = data.lastPlan(mapId);
-        final long seed = seedArg != null ? seedArg
-                : lastPlan != null ? lastPlan.seed
-                : level.getRandom().nextLong();
-        final MapgenBudgets budgets = buildBudgets(data, mapId, -1, -1, -1, -1);
-        final MapPlanner.DockStats stats = new MapPlanner.DockStats();
-        final MapPlan plan = MapPlanner.plan(level, lib, data, mapId, budgets, seed, stats, layoutOverride, banOverride);
-        data.setLastPlan(mapId, plan);
 
         // 3) Place plan nodes (skip landmarks already present in the world/registry).
         int queued = 0;
@@ -1695,6 +1702,10 @@ public final class MapgenCommands {
                 : level.getRandom().nextLong();
         final MapgenBudgets budgets = buildBudgets(data, mapId, -1, -1, -1, -1);
         final MapPlan preview = MapPlanner.plan(level, lib, data, mapId, budgets, seed, null);
+        if (!preview.connected) {
+            sender.displayClientMessage(Component.literal(preview.validationMessage == null ? "disconnected" : preview.validationMessage), false);
+            return 0;
+        }
         if (!planHullInteractable(level, sender, preview)) {
             sender.displayClientMessage(Component.translatable("command.frontmine.mapgen.library.place_protected"), false);
             return 0;

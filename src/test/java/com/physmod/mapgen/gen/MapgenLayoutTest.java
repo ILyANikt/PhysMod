@@ -219,7 +219,12 @@ public final class MapgenLayoutTest {
         for (long seed = 0; seed < 20; seed++) {
             final MapPlan plan = MapPlanner.planCore(bLib, z3Landmarks(), z3Budgets(), seed,
                     List.of(), List.of(), banned, null);
-            check("L2g bridged plan connected with ban (seed " + seed + ")", plan.connected);
+            // 13.9b: with banDeadEnds=true and no 1-socket terminator, unresolved sockets mark
+            // plan.connected=false with open_sockets:* instead of emitting ordinary Caps.
+            check("L2g open sockets rejected with ban (seed " + seed + ")",
+                    !plan.connected && plan.caps.isEmpty()
+                            && plan.validationMessage != null
+                            && plan.validationMessage.startsWith("open_sockets:"));
             deBridge += countTemplate(plan, "de_cor");
         }
         check("L2g no dead ends in bridged plan when banned", deBridge == 0);

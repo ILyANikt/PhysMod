@@ -40,11 +40,11 @@ public final class StructureTransform {
         };
     }
 
-    /** Vanilla mirror in XZ: {@code LEFT_RIGHT} negates X, {@code FRONT_BACK} negates Z. */
+    /** Vanilla mirror in XZ: {@code LEFT_RIGHT} negates Z, {@code FRONT_BACK} negates X. */
     public static double[] mirrorXZ(final double x, final double z, final Mirror mirror) {
         return switch (mirror) {
-            case LEFT_RIGHT -> new double[]{-x, z};
-            case FRONT_BACK -> new double[]{x, -z};
+            case LEFT_RIGHT -> new double[]{x, -z};
+            case FRONT_BACK -> new double[]{-x, z};
             default -> new double[]{x, z};
         };
     }
@@ -96,32 +96,20 @@ public final class StructureTransform {
     }
 
     /**
-     * Yaw under vanilla mirror: {@code LEFT_RIGHT} (X negation) maps yaw → −yaw;
-     * {@code FRONT_BACK} (Z negation) maps yaw → 180° − yaw.
+     * Yaw under vanilla mirror: {@code LEFT_RIGHT} (Z negation) maps yaw → 180° − yaw;
+     * {@code FRONT_BACK} (X negation) maps yaw → −yaw.
      */
     public static float mirrorYaw(final float yaw, final Mirror mirror) {
         return switch (mirror) {
-            case LEFT_RIGHT -> Mth.wrapDegrees(-yaw);
-            case FRONT_BACK -> Mth.wrapDegrees(180.0f - yaw);
+            case LEFT_RIGHT -> Mth.wrapDegrees(180.0f - yaw);
+            case FRONT_BACK -> Mth.wrapDegrees(-yaw);
             default -> Mth.wrapDegrees(yaw);
         };
     }
 
-    /** Mirrors a {@link Direction}: {@code LEFT_RIGHT} swaps EAST/WEST, {@code FRONT_BACK} NORTH/SOUTH. */
+    /** Mirrors a {@link Direction}: {@code LEFT_RIGHT} swaps NORTH/SOUTH, {@code FRONT_BACK} EAST/WEST. */
     public static Direction mirrorDirection(final Direction dir, final Mirror mirror) {
-        return switch (mirror) {
-            case LEFT_RIGHT -> switch (dir) {
-                case EAST -> Direction.WEST;
-                case WEST -> Direction.EAST;
-                default -> dir;
-            };
-            case FRONT_BACK -> switch (dir) {
-                case NORTH -> Direction.SOUTH;
-                case SOUTH -> Direction.NORTH;
-                default -> dir;
-            };
-            default -> dir;
-        };
+        return mirror == null ? dir : mirror.mirror(dir);
     }
 
     /** Combined connector-direction transform: mirror first, then CW rotation (UP/DOWN stay vertical). */

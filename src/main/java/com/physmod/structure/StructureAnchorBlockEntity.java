@@ -213,7 +213,16 @@ public class StructureAnchorBlockEntity extends BlockEntity {
     @Nullable
     private BlockPos originPos;
     private String originDim = "";
+    /** NBT key for one-shot mapgen rotation steps (0-3 CW) pending materialization; cleared on apply. */
+    public static final String TAG_PENDING_MAPGEN_ROT = "PendingMapgenRot";
+    /** NBT key for one-shot mapgen {@link Mirror} name pending materialization; cleared on apply. */
+    public static final String TAG_PENDING_MAPGEN_MIRROR = "PendingMapgenMirror";
+
     private int savedFacing = Direction.NORTH.get2DDataValue();
+    /** Pending one-shot mapgen transform stamped by {@code MapgenStateProcessor}; null/(-1) when none. */
+    private int pendingMapgenRot = -1;
+    @Nullable
+    private Mirror pendingMapgenMirror = null;
     private final List<LootBinding> lootBindings = new ArrayList<>();
     private final List<LightBinding> lightBindings = new ArrayList<>();
     private int tickCounter;
@@ -271,6 +280,8 @@ public class StructureAnchorBlockEntity extends BlockEntity {
             existing = new LootBinding();
             this.lootBindings.add(existing);
         }
+        this.pendingMapgenMirror = null;
+        this.pendingMapgenRot = -1;
         captureLootInto(existing, spot, anchorPos);
         setChanged();
         return true;
@@ -315,6 +326,8 @@ public class StructureAnchorBlockEntity extends BlockEntity {
             existing = new LightBinding();
             this.lightBindings.add(existing);
         }
+        this.pendingMapgenMirror = null;
+        this.pendingMapgenRot = -1;
         captureLightInto(existing, light, anchorPos);
         setChanged();
         return true;
@@ -364,6 +377,11 @@ public class StructureAnchorBlockEntity extends BlockEntity {
                 || be.role != AnchorRole.ROOT || !be.landmarkName.isEmpty() || !be.zoneGroup.isEmpty()
                 || !be.capturedTemplateId.isEmpty() || be.templateRole != TemplateRole.ROOM;
         if (be.lootBindings.isEmpty() && be.lightBindings.isEmpty() && !hasMetadata) {
+            if (be.pendingMapgenMirror != null || be.pendingMapgenRot >= 0) {
+                be.pendingMapgenMirror = null;
+                be.pendingMapgenRot = -1;
+                be.setChanged();
+            }
             return;
         }
         final int curFacing = facingOf(state);
@@ -372,7 +390,8 @@ public class StructureAnchorBlockEntity extends BlockEntity {
         final boolean moved = be.originPos == null || !be.originPos.equals(pos) || dimChanged;
         final boolean rotated = curFacing != be.savedFacing;
 
-        if (moved || rotated) {
+        final boolean hasPendingMapgen = be.pendingMapgenMirror != null || be.pendingMapgenRot >= 0;
+        if (moved || rotated || hasPendingMapgen) {
             be.materializeCopy(sl, pos, curFacing, moved);
             return;
         }
@@ -393,35 +412,37 @@ public class StructureAnchorBlockEntity extends BlockEntity {
      */
     private void materializeCopy(final ServerLevel level, final BlockPos pos,
                                  final int curFacing, final boolean moved) {
-        // W1: snapshot old origin/facing and commit the new anchor state BEFORE spawning so a
-        // partial failure in one binding can never re-trigger materialization every tick.
+        // W1: snapshot old origin/facing and pending mapgen transform, and commit the new anchor
+        // state BEFORE spawning so a partial failure in one binding can never re-trigger
+        // materialization (or double-apply mirror/rotation) on the next tick or reload.
         final BlockPos oldOrigin = this.originPos;
         final int oldFacing = this.savedFacing;
+        final Mirror mirror = this.pendingMapgenMirror != null ? this.pendingMapgenMirror : Mirror.NONE;
+        final int rotSteps = this.pendingMapgenRot >= 0 ? (this.pendingMapgenRot & 3) : ((curFacing - oldFacing) & 3);
+        this.pendingMapgenMirror = null;
+        this.pendingMapgenRot = -1;
         final String dim = level.dimension().location().toString();
         this.originPos = pos.immutable();
         this.savedFacing = curFacing;
         this.originDim = dim;
         setChanged();
 
-        // 2D horizontal data values: SOUTH=0, WEST=1, NORTH=2, EAST=3 -> +1 step = +90 deg CW around Y
-        final int rotSteps = (curFacing - oldFacing) & 3;
         final float rotDeg = rotSteps * 90.0f;
         final double cx = pos.getX() + 0.5d;
         final double cy = pos.getY() + 0.5d;
         final double cz = pos.getZ() + 0.5d;
 
         // 0) Mapgen 13.1 metadata (M1, v0.1.44 audit): bounds boxes + connectors follow the same
-        // copy/paste/rotate transform as the bindings. Runs for BOTH in-place rotation and moved
-        // copies; the loot/light transfer below is unchanged (regression-safe).
-        transformMetadata(oldOrigin, pos, cx, cy, cz, rotSteps);
+        // copy/paste/rotate/mirror transform as the bindings.
+        transformMetadata(oldOrigin, pos, cx, cy, cz, rotSteps, mirror);
 
         // 1) Loot spots (B1: LootSpotRenderer uses CCW Axis.YP.rotationDegrees(rot.x), so CW structure rotation subtracts rotDeg)
         for (final LootBinding b : this.lootBindings) {
             try {
-                final double[] rOff = rotateXZ(b.relX, b.relZ, rotSteps);
+                final double[] rOff = StructureTransform.transformOffset(b.relX, b.relY, b.relZ, rotSteps, mirror);
                 b.relX = rOff[0];
-                b.relZ = rOff[1];
-                b.relYaw = Mth.wrapDegrees(b.relYaw - rotDeg);
+                b.relZ = rOff[2];
+                b.relYaw = StructureTransform.rotateLootYaw(StructureTransform.mirrorYaw(b.relYaw, mirror), rotSteps);
 
                 final double wx = cx + b.relX;
                 final double wy = cy + b.relY;
@@ -464,17 +485,17 @@ public class StructureAnchorBlockEntity extends BlockEntity {
         final LightSavedData lightData = LightSavedData.get(level);
         for (final LightBinding b : this.lightBindings) {
             try {
-                final double[] rOff = rotateXZ(b.relX, b.relZ, rotSteps);
+                final double[] rOff = StructureTransform.transformOffset(b.relX, b.relY, b.relZ, rotSteps, mirror);
                 b.relX = rOff[0];
-                b.relZ = rOff[1];
-                b.relYaw = Mth.wrapDegrees(b.relYaw + rotDeg);
+                b.relZ = rOff[2];
+                b.relYaw = StructureTransform.rotateLightYaw(StructureTransform.mirrorYaw(b.relYaw, mirror), rotSteps);
 
                 final double wx = cx + b.relX;
                 final double wy = cy + b.relY;
                 final double wz = cz + b.relZ;
 
                 final LightData template = LightData.fromTag(b.lightNbt);
-                final List<LightKeyframe> rotatedKfs = rotateKeyframes(template, oldOrigin, pos, rotSteps, rotDeg);
+                final List<LightKeyframe> rotatedKfs = rotateKeyframes(template, oldOrigin, pos, rotSteps, rotDeg, mirror);
 
                 final String targetId;
                 if (!moved && !b.boundLightId.isEmpty() && lightData.get(b.boundLightId) != null) {
@@ -529,7 +550,8 @@ public class StructureAnchorBlockEntity extends BlockEntity {
      * span-preserving, so {@link #isValidBoundsBox} invariants survive the transform.
      */
     private void transformMetadata(@Nullable final BlockPos oldOrigin, final BlockPos pos,
-                                   final double cx, final double cy, final double cz, final int rotSteps) {
+                                   final double cx, final double cy, final double cz,
+                                   final int rotSteps, final Mirror mirror) {
         if (this.boundsBoxes.isEmpty() && this.connectors.isEmpty()) {
             return;
         }
@@ -543,17 +565,17 @@ public class StructureAnchorBlockEntity extends BlockEntity {
             final double shiftZ = cz - oldCenter.z;
             for (int i = 0; i < this.boundsBoxes.size(); i++) {
                 final AABB rotated = StructureTransform.transformAABB(
-                        this.boundsBoxes.get(i), oldCenter, rotSteps, Mirror.NONE);
+                        this.boundsBoxes.get(i), oldCenter, rotSteps, mirror);
                 this.boundsBoxes.set(i, rotated.move(shiftX, shiftY, shiftZ));
             }
             for (final Connector c : this.connectors) {
                 final double[] t = StructureTransform.transformOffset(
-                        c.relOffsetX, c.relOffsetY, c.relOffsetZ, rotSteps, Mirror.NONE);
+                        c.relOffsetX, c.relOffsetY, c.relOffsetZ, rotSteps, mirror);
                 c.relOffsetX = t[0];
                 c.relOffsetY = t[1];
                 c.relOffsetZ = t[2];
                 c.direction = StructureTransform.transformDirection(
-                        Direction.from3DDataValue(Mth.clamp(c.direction, 0, 5)), rotSteps, Mirror.NONE).ordinal();
+                        Direction.from3DDataValue(Mth.clamp(c.direction, 0, 5)), rotSteps, mirror).ordinal();
             }
         } catch (final Exception e) {
             PhysMod.LOGGER.warn("[StructureAnchor] Failed to transform anchor metadata at {}: {}",
@@ -910,7 +932,7 @@ public class StructureAnchorBlockEntity extends BlockEntity {
 
     private static List<LightKeyframe> rotateKeyframes(
             final LightData template, @Nullable final BlockPos oldOrigin, final BlockPos newOrigin,
-            final int rotSteps, final float rotDeg
+            final int rotSteps, final float rotDeg, final Mirror mirror
     ) {
         if (template.keyframes().isEmpty()) {
             return List.of();
@@ -923,11 +945,12 @@ public class StructureAnchorBlockEntity extends BlockEntity {
         final double newCz = newOrigin.getZ() + 0.5d;
         final List<LightKeyframe> out = new ArrayList<>(template.keyframes().size());
         for (final LightKeyframe k : template.keyframes()) {
-            final double[] r = rotateXZ(k.x() - oldCx, k.z() - oldCz, rotSteps);
+            final double[] r = StructureTransform.transformOffset(k.x() - oldCx, k.y() - oldCy, k.z() - oldCz, rotSteps, mirror);
+            final float mirroredYaw = StructureTransform.mirrorYaw(k.yaw(), mirror);
             out.add(new LightKeyframe(
                     k.durationTicks(), k.easing(),
-                    newCx + r[0], newCy + (k.y() - oldCy), newCz + r[1],
-                    Mth.wrapDegrees(k.yaw() + rotDeg), k.pitch(), k.roll(),
+                    newCx + r[0], newCy + r[1], newCz + r[2],
+                    StructureTransform.rotateLightYaw(mirroredYaw, rotSteps), k.pitch(), k.roll(),
                     k.color(), k.radius(), k.distance(), k.intensity(),
                     k.atmosphere(), k.luminosity(),
                     k.stretchX(), k.stretchY(), k.stretchZ(), k.angle()
@@ -1342,6 +1365,24 @@ public class StructureAnchorBlockEntity extends BlockEntity {
     // NBT Persistence
     // ------------------------------------------------------------------
 
+    @Nullable
+    private static Mirror parsePendingMirror(final CompoundTag tag) {
+        if (!tag.contains(TAG_PENDING_MAPGEN_MIRROR, Tag.TAG_STRING)) {
+            return null;
+        }
+        final String name = tag.getString(TAG_PENDING_MAPGEN_MIRROR);
+        if (Mirror.LEFT_RIGHT.name().equals(name)) {
+            return Mirror.LEFT_RIGHT;
+        }
+        if (Mirror.FRONT_BACK.name().equals(name)) {
+            return Mirror.FRONT_BACK;
+        }
+        if (Mirror.NONE.name().equals(name)) {
+            return Mirror.NONE;
+        }
+        return null;
+    }
+
     @Override
     protected void saveAdditional(final CompoundTag tag) {
         super.saveAdditional(tag);
@@ -1353,6 +1394,12 @@ public class StructureAnchorBlockEntity extends BlockEntity {
         }
         if (!this.originDim.isEmpty()) {
             tag.putString("OriginDim", this.originDim);
+        }
+        if (this.pendingMapgenRot >= 0) {
+            tag.putInt(TAG_PENDING_MAPGEN_ROT, this.pendingMapgenRot & 3);
+        }
+        if (this.pendingMapgenMirror != null) {
+            tag.putString(TAG_PENDING_MAPGEN_MIRROR, this.pendingMapgenMirror.name());
         }
         // L3 (v0.1.44 audit): SavedFacing is written exactly once — by writeVisualData() above.
 
@@ -1405,6 +1452,9 @@ public class StructureAnchorBlockEntity extends BlockEntity {
         }
         this.originDim = tag.contains("OriginDim", Tag.TAG_STRING) ? tag.getString("OriginDim") : "";
         this.savedFacing = tag.contains("SavedFacing") ? (tag.getInt("SavedFacing") & 3) : Direction.NORTH.get2DDataValue();
+        this.pendingMapgenRot = tag.contains(TAG_PENDING_MAPGEN_ROT, Tag.TAG_INT)
+                ? (tag.getInt(TAG_PENDING_MAPGEN_ROT) & 3) : -1;
+        this.pendingMapgenMirror = parsePendingMirror(tag);
 
         // Mapgen 13.1 anchor v2 metadata — legacy-safe (missing keys → ROOT / empty / "")
         this.role = AnchorRole.byId(tag.contains("Role") ? tag.getByte("Role") : AnchorRole.ROOT.id());

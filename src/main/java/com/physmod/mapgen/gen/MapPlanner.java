@@ -340,7 +340,8 @@ public final class MapPlanner {
         // 8) Growth guidance: sockets exist but nothing ever docked -> actionable diagnosis. The
         // persisted validationMessage carries the lang key + compact counters so info/preview can
         // explain WHY (type/zone mismatch vs inset collision vs budgets) without re-planning.
-        if (plan.edges.isEmpty() && ctx.anyConnectors()) {
+        if (plan.edges.isEmpty() && ctx.anyConnectors()
+                && !(ctx.banDeadEnds && ctx.unresolvedOpenSockets > 0)) {
             final LibraryReport report = ctx.diagnoseLibrary();
             final String key = report.compatiblePairs() == 0 ? MSG_NO_COMPATIBLE_PAIRS : MSG_NO_EDGES_HINT;
             plan.validationMessage = encodeDiagnostics(key, ctx.stats, report.compatiblePairs());
@@ -557,6 +558,8 @@ public final class MapPlanner {
         /** 13.7: effective dead-end ban — per-run override &gt; project &gt; false (legacy). */
         final boolean banDeadEnds;
         final DockStats stats = new DockStats();
+        /** 13.9b: open sockets left unresolved when banDeadEnds=true (marks plan.connected=false). */
+        int unresolvedOpenSockets;
         /** A1 (batch-2): radius centers — EVERY successfully placed landmark (nearest-landmark rule). */
         final List<BlockPos> landmarkCenters = new ArrayList<>();
         int growableCount;
@@ -711,6 +714,17 @@ public final class MapPlanner {
         /** Adds a node if budgets/collision allow; returns its index or -1. {@code parent} edges are added by callers. */
         int addNode(final MapTemplate tpl, final BlockPos origin, final Rotation rot, final Mirror mirror,
                     final String zone, final boolean landmark, final int parentNode, final int parentConn) {
+            return addNode(tpl, origin, rot, mirror, zone, landmark, parentNode, parentConn, false);
+        }
+
+        /**
+         * 13.9b: full addNode. {@code isTerminator} lets dead-end terminators bypass the
+         * maxRooms/maxBlocks (global + per-zone) budgets while still enforcing collision,
+         * maxRadius/zone extents and quotas.
+         */
+        int addNode(final MapTemplate tpl, final BlockPos origin, final Rotation rot, final Mirror mirror,
+                    final String zone, final boolean landmark, final int parentNode, final int parentConn,
+                    final boolean isTerminator) {
             final List<AABB> worldBounds = new ArrayList<>();
             for (final AABB b : tpl.transformedBounds(rot, mirror)) {
                 worldBounds.add(b.move(origin));
@@ -733,11 +747,11 @@ public final class MapPlanner {
                     }
                 }
             } else {
-                if (this.growableCount >= this.budgets.maxRooms) {
+                if (!isTerminator && this.growableCount >= this.budgets.maxRooms) {
                     this.stats.rooms++;
                     return -1;
                 }
-                if (this.plan.totalBlocks + tpl.blockCount() > this.budgets.maxBlocks) {
+                if (!isTerminator && this.plan.totalBlocks + tpl.blockCount() > this.budgets.maxBlocks) {
                     this.stats.budget++;
                     return -1;
                 }
@@ -748,12 +762,12 @@ public final class MapPlanner {
                 // A2 (batch-2): per-zone maxRooms/maxBlocks budgets (landmarks never count).
                 final MapgenBudgets.ZoneBudget zb = this.budgets.perZoneBudgets.get(effZone);
                 if (zb != null) {
-                    if (zb.maxRooms >= 0 && tpl.role().isGrowable()
+                    if (!isTerminator && zb.maxRooms >= 0 && tpl.role().isGrowable()
                             && this.zoneRooms.getOrDefault(effZone, 0) >= zb.maxRooms) {
                         this.stats.rooms++;
                         return -1;
                     }
-                    if (zb.maxBlocks >= 0
+                    if (!isTerminator && zb.maxBlocks >= 0
                             && this.zoneBlocks.getOrDefault(effZone, 0) + tpl.blockCount() > zb.maxBlocks) {
                         this.stats.budget++;
                         return -1;
@@ -1080,6 +1094,10 @@ public final class MapPlanner {
                         }
                         final List<AABB> localBounds = chosen.transformedBounds(rotB, mirB);
                         final BlockPos origin = dockOrigin(nodeA, worldDirA, meet, chosen, b, rotB, mirB, localBounds);
+                        if (origin == null) {
+                            this.stats.collision++;
+                            continue;
+                        }
                         final List<AABB> worldBounds = new ArrayList<>(localBounds.size());
                         for (final AABB box : localBounds) {
                             worldBounds.add(box.move(origin));
@@ -1307,10 +1325,10 @@ public final class MapPlanner {
                     if (!ConnectorMatcher.canDock(dirA, dirB, a, b)) {
                         continue;
                     }
-                    // Require the sockets to be near-coincident (direct dock, no new blocks).
+                    // Require the sockets to be near-coincident AND physically touch face-to-face.
                     final Vec3 pa = connectorWorldPos(nodeA, this.nodeTpls.get(x[0]), a);
                     final Vec3 pb = connectorWorldPos(nodeB, this.nodeTpls.get(y[0]), b);
-                    if (pa.distanceTo(pb) <= 2.0) {
+                    if (pa.distanceTo(pb) <= 2.0 && socketsTouchPhysically(nodeA, pa, dirA, nodeB, pb, dirB)) {
                         return new int[]{x[0], x[1], y[0], y[1]};
                     }
                 }
@@ -1501,6 +1519,10 @@ public final class MapPlanner {
                 final Vec3 meet = connectorWorldPos(prevPlaced, prevTpl, prevConnC);
                 final BlockPos origin = dockOrigin(prevPlaced, connectorWorldDir(prevPlaced, prevConnC),
                         meet, corridor, dockConn, rot, Mirror.NONE, corridorLocalBounds);
+                if (origin == null) {
+                    chainOk = false;
+                    break;
+                }
                 final int idx = addNode(corridor, origin, rot, Mirror.NONE, corridor.zoneGroup(), false, prevNode, prevConn);
                 if (idx < 0) {
                     chainOk = false;
@@ -1520,7 +1542,8 @@ public final class MapPlanner {
                 final PlacedNode chainLast = this.plan.nodes.get(prevNode);
                 final Vec3 farSocket = connectorWorldPos(chainLast, corridor, conns.get(endB));
                 final Vec3 targetSocket = connectorWorldPos(nodeB, this.nodeTpls.get(y[0]), b);
-                chainOk = farSocket.distanceTo(targetSocket) <= BRIDGE_DOCK_TOLERANCE;
+                chainOk = farSocket.distanceTo(targetSocket) <= BRIDGE_DOCK_TOLERANCE
+                        && socketsTouchPhysically(chainLast, farSocket, farDir, nodeB, targetSocket, dirB);
             }
             if (!chainOk) {
                 // Roll back the partial chain so no dead-end stub sticks out of node A (M-2/M-4).
@@ -1581,9 +1604,88 @@ public final class MapPlanner {
                 final TemplateConnector c = tpl.connectors().get(oc[1]);
                 final Vec3 p = connectorWorldPos(node, tpl, c);
                 final Direction dir = connectorWorldDir(node, c);
-                this.plan.caps.add(new MapPlan.Cap(BlockPos.containing(p), dir));
+                if (this.banDeadEnds) {
+                    if (tryCloseWithTerminator(node, tpl, c, oc[1], dir, p)) {
+                        continue;
+                    }
+                    // Do not mask unresolved open sockets with ordinary Caps when banDeadEnds=true.
+                    this.unresolvedOpenSockets++;
+                    continue;
+                }
+                final BlockPos base = BlockPos.containing(p);
+                BlockPos capPos = base;
+                // 13.9e: inset sockets (socket point recessed deeper than the boundary block on the
+                // outer face along its normal) get the cap on the outer face so it does not land
+                // inside the hull; on-face sockets (block-center on the face, depth <= 0.5) keep
+                // the legacy BlockPos.containing(p) placement byte-for-byte.
+                if (dir != null && node.hull().contains(p)) {
+                    final double face = facePlane(node.bounds, dir, p);
+                    if (!Double.isNaN(face)) {
+                        final double along = dir.getAxis() == Direction.Axis.X ? p.x
+                                : dir.getAxis() == Direction.Axis.Y ? p.y : p.z;
+                        final double depth = dir.getAxisDirection() == Direction.AxisDirection.POSITIVE
+                                ? face - along : along - face;
+                        if (depth > 0.5 + TOUCH_EPSILON) {
+                            capPos = capOuterBlockPos(node.bounds, p, dir);
+                        }
+                    }
+                }
+                this.plan.caps.add(new MapPlan.Cap(capPos, dir));
                 node.connectorUsed.set(oc[1], Boolean.TRUE); // mark handled (capped)
             }
+        }
+
+        /**
+         * 13.9b: when {@code banDeadEnds=true}, try closing an open socket with a compatible 1-socket
+         * terminator template (including {@code DEAD_END} role). Returns true when docked and closed.
+         */
+        private boolean tryCloseWithTerminator(final PlacedNode node, final MapTemplate tplA,
+                                               final TemplateConnector a, final int connIdx,
+                                               final Direction worldDirA, final Vec3 meet) {
+            final String dockZone = this.project == null ? "" : this.project.zoneAt(BlockPos.containing(meet));
+            final Set<String> allowed = this.project == null || dockZone.isEmpty()
+                    ? Set.of() : this.project.allowedTemplates(dockZone);
+            for (final TemplateLibrary.IndexEntry entry : this.lib.entries()) {
+                final MapTemplate cand = loadTpl(entry.id);
+                if (cand == null || cand.connectors().size() != 1) {
+                    continue;
+                }
+                if (cand.role() != TemplateRole.DEAD_END && !cand.role().isGrowable()) {
+                    continue;
+                }
+                final int quota = cand.quota();
+                if (quota > 0 && this.placedCount.getOrDefault(cand.id(), 0) >= quota) {
+                    continue;
+                }
+                if (!allowed.isEmpty() && !allowed.contains(cand.id())) {
+                    continue;
+                }
+                if (quotaSpent(cand, dockZone)) {
+                    continue;
+                }
+                if (!ConnectorMatcher.compatible(a, cand.connectors().get(0))) {
+                    continue;
+                }
+                final int[] placement = findPlacement(node, tplA, a, worldDirA, meet, cand);
+                if (placement == null) {
+                    continue;
+                }
+                final int connBIdx = placement[0];
+                final Rotation rotB = MapgenTransform.rotationFromSteps(placement[1]);
+                final Mirror mirB = mirrorFromOrdinal(placement[2]);
+                final BlockPos originB = new BlockPos(placement[3], placement[4], placement[5]);
+                final TemplateConnector b = cand.connectors().get(connBIdx);
+                final String zoneB = b.zone().isEmpty() ? cand.zoneGroup() : b.zone();
+                final int newIdx = addNode(cand, originB, rotB, mirB, zoneB, false, node.index, connIdx, true);
+                if (newIdx < 0) {
+                    continue;
+                }
+                node.connectorUsed.set(connIdx, Boolean.TRUE);
+                this.plan.nodes.get(newIdx).connectorUsed.set(connBIdx, Boolean.TRUE);
+                this.plan.edges.add(new MapPlan.Edge(node.index, connIdx, newIdx, connBIdx, "dock"));
+                return true;
+            }
+            return false;
         }
 
         // --- validation ---
@@ -1640,6 +1742,11 @@ public final class MapPlanner {
                     allReached = false;
                     worstUnreachable = Math.max(worstUnreachable, n - visited);
                 }
+            }
+            if (this.banDeadEnds && this.unresolvedOpenSockets > 0) {
+                this.plan.connected = false;
+                this.plan.validationMessage = "open_sockets:" + this.unresolvedOpenSockets;
+                return;
             }
             this.plan.connected = allReached;
             this.plan.validationMessage = this.plan.connected
@@ -1903,6 +2010,7 @@ public final class MapPlanner {
      * (within {@link #TOUCH_EPSILON}) — in the last case the face math reduces to coincidence anyway,
      * and returning the legacy origin keeps correctly-placed templates byte-identical.
      */
+    @Nullable
     static BlockPos dockOrigin(final PlacedNode parent, final Direction parentDir, final Vec3 meet,
                                final MapTemplate tpl, final TemplateConnector c,
                                final Rotation rot, final Mirror mirror, final List<AABB> localBounds) {
@@ -1912,7 +2020,7 @@ public final class MapPlanner {
         }
         final Direction childDir = MapgenTransform.transformDirection(c.direction(), rot, mirror);
         if (childDir != parentDir.getOpposite()) {
-            return coincident; // not a face-to-face dock: keep legacy coincidence
+            return fallbackIfNoParentOverlap(parent, localBounds, coincident); // not a face-to-face dock
         }
         final Direction.Axis axis = parentDir.getAxis();
         final BlockPos rootLocal = MapgenTransform.transformBlockPos(tpl.rootOffset(), rot, mirror);
@@ -1922,7 +2030,7 @@ public final class MapPlanner {
         final double parentFace = facePlane(parent.bounds, parentDir, meet);
         final double childFace = facePlane(localBounds, childDir, connLocal);
         if (Double.isNaN(parentFace) || Double.isNaN(childFace)) {
-            return coincident; // socket laterally outside the bounds: keep legacy coincidence
+            return fallbackIfNoParentOverlap(parent, localBounds, coincident); // socket laterally outside the bounds
         }
         if (Math.abs(vecComponent(meet, axis) - parentFace) <= TOUCH_EPSILON
                 && Math.abs(vecComponent(connLocal, axis) - childFace) <= TOUCH_EPSILON) {
@@ -1939,6 +2047,71 @@ public final class MapPlanner {
                 axis == Direction.Axis.X ? dockCoord : coincident.getX(),
                 axis == Direction.Axis.Y ? dockCoord : coincident.getY(),
                 axis == Direction.Axis.Z ? dockCoord : coincident.getZ());
+    }
+
+    /** Rejects a fallback coincident placement if it would overlap the parent hull. */
+    @Nullable
+    private static BlockPos fallbackIfNoParentOverlap(final PlacedNode parent, final List<AABB> localBounds,
+                                                      final BlockPos coincident) {
+        final List<AABB> worldBounds = new ArrayList<>(localBounds.size());
+        for (final AABB box : localBounds) {
+            worldBounds.add(box.move(coincident));
+        }
+        return boxesIntersect(worldBounds, parent.bounds) ? null : coincident;
+    }
+
+    /**
+     * 13.9a: true when two opposite-facing sockets actually touch physically — face-plane gap along
+     * the dock axis &lt;= {@link #TOUCH_EPSILON} and lateral coordinates match within
+     * {@link #TOUCH_EPSILON}.
+     */
+    static boolean socketsTouchPhysically(final PlacedNode nodeA, final Vec3 pa, final Direction dirA,
+                                          final PlacedNode nodeB, final Vec3 pb, final Direction dirB) {
+        if (dirA == null || dirB == null || dirB != dirA.getOpposite()) {
+            return false;
+        }
+        final Direction.Axis axis = dirA.getAxis();
+        // Lateral coordinates must align.
+        if (axis != Direction.Axis.X && Math.abs(pa.x - pb.x) > TOUCH_EPSILON) {
+            return false;
+        }
+        if (axis != Direction.Axis.Y && Math.abs(pa.y - pb.y) > TOUCH_EPSILON) {
+            return false;
+        }
+        if (axis != Direction.Axis.Z && Math.abs(pa.z - pb.z) > TOUCH_EPSILON) {
+            return false;
+        }
+        // Gap along the dock axis between outer face planes (or socket points if bounds absent).
+        final double faceA = nodeA.bounds.isEmpty() ? vecComponent(pa, axis) : facePlane(nodeA.bounds, dirA, pa);
+        final double faceB = nodeB.bounds.isEmpty() ? vecComponent(pb, axis) : facePlane(nodeB.bounds, dirB, pb);
+        if (Double.isNaN(faceA) || Double.isNaN(faceB)) {
+            return false;
+        }
+        return Math.abs(faceA - faceB) <= TOUCH_EPSILON;
+    }
+
+    /**
+     * 13.9e: computes the cap block position on the OUTER face of a socket so the plug is not placed
+     * inside the node's hull.
+     */
+    static BlockPos capOuterBlockPos(final List<AABB> bounds, final Vec3 socketPos, final Direction dir) {
+        final BlockPos base = BlockPos.containing(socketPos);
+        if (dir == null || bounds.isEmpty()) {
+            return base;
+        }
+        final double face = facePlane(bounds, dir, socketPos);
+        if (Double.isNaN(face)) {
+            return base;
+        }
+        final Direction.Axis axis = dir.getAxis();
+        final boolean positive = dir.getAxisDirection() == Direction.AxisDirection.POSITIVE;
+        final int coord = positive
+                ? (int) Math.ceil(face - TOUCH_EPSILON)
+                : (int) Math.floor(face + TOUCH_EPSILON) - 1;
+        return new BlockPos(
+                axis == Direction.Axis.X ? coord : base.getX(),
+                axis == Direction.Axis.Y ? coord : base.getY(),
+                axis == Direction.Axis.Z ? coord : base.getZ());
     }
 
     /**
