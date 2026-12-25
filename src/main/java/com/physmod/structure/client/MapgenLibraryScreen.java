@@ -685,8 +685,12 @@ public class MapgenLibraryScreen extends Screen {
                 graphics.fill(left, top, left + width, top + height, 0x22FFFFFF);
             }
             final int textW = width - 204;
+            final String tagsPart = this.entry.socketTags() == null || this.entry.socketTags().isEmpty()
+                    ? ""
+                    : " " + Component.translatable("gui.frontmine.mapgenlib.tags",
+                            String.join(",", this.entry.socketTags())).getString();
             final String line1 = this.entry.id() + " [" + this.entry.role().toUpperCase(Locale.ROOT) + "] "
-                    + (this.entry.zone().isEmpty() ? "" : "zone='" + this.entry.zone() + "'");
+                    + (this.entry.zone().isEmpty() ? "" : "zone='" + this.entry.zone() + "'") + tagsPart;
             graphics.drawString(MapgenLibraryScreen.this.font,
                     MapgenLibraryScreen.this.font.plainSubstrByWidth(line1, textW), left + 3, top + 3, 0xFFE0E0E0, false);
             final Component line2 = Component.translatable("gui.frontmine.mapgenlib.row.stats",

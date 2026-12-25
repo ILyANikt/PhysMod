@@ -32,8 +32,8 @@ import java.util.UUID;
  */
 public final class MapgenNetwork {
 
-    /** "6": generation GUI control center (13.8: layout/dead-end/landmarks/map CRUD/zone rules); "5": detailed generation GUI (13.6); "4" module-binding; "3" coordinate zones. */
-    public static final String PROTOCOL_VERSION = "6";
+    /** "7": socket rules & banSameTemplate (13.9); "6": generation GUI control center (13.8); "5": detailed generation GUI (13.6); "4" module-binding; "3" coordinate zones. */
+    public static final String PROTOCOL_VERSION = "7";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             PhysMod.id("mapgen"),
@@ -88,6 +88,10 @@ public final class MapgenNetwork {
                 Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         CHANNEL.registerMessage(nextId(), C2SMapgenGenerationPacket.class,
                 C2SMapgenGenerationPacket::encode, C2SMapgenGenerationPacket::decode, C2SMapgenGenerationPacket::handle,
+                Optional.of(NetworkDirection.PLAY_TO_SERVER));
+        // 13.9: socket rules and banSameTemplate toggle from the generation GUI's Sockets tab.
+        CHANNEL.registerMessage(nextId(), C2SMapgenSocketRulePacket.class,
+                C2SMapgenSocketRulePacket::encode, C2SMapgenSocketRulePacket::decode, C2SMapgenSocketRulePacket::handle,
                 Optional.of(NetworkDirection.PLAY_TO_SERVER));
     }
 

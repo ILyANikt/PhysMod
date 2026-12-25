@@ -25,8 +25,8 @@ import java.util.UUID;
  */
 public final class StructureNetwork {
 
-    /** "2": anchor zone group + landmark registration status + active map id in the editor snapshots. */
-    public static final String PROTOCOL_VERSION = "2";
+    /** "3": socket tag in Connector wire format; "2": anchor zone group + landmark registration status + active map id. */
+    public static final String PROTOCOL_VERSION = "3";
     private static final long EDIT_COOLDOWN_TICKS = 1L;
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(

@@ -181,6 +181,7 @@ public class StructureAnchorBlockEntity extends BlockEntity {
             if (this.targetRef != null) {
                 buf.writeUtf(this.targetRef, MAX_NAME_LEN);
             }
+            buf.writeUtf(this.tag == null ? "" : this.tag, MAX_SOCKET_TAG_LEN);
         }
 
         public static Connector fromBuf(final FriendlyByteBuf buf) {
@@ -193,6 +194,7 @@ public class StructureAnchorBlockEntity extends BlockEntity {
             c.zoneGroup = buf.readUtf(MAX_NAME_LEN);
             c.joint = buf.readByte();
             c.targetRef = buf.readBoolean() ? buf.readUtf(MAX_NAME_LEN) : null;
+            c.tag = com.physmod.mapgen.model.TemplateConnector.cleanTag(buf.readUtf(MAX_SOCKET_TAG_LEN));
             return c;
         }
     }
@@ -1258,10 +1260,6 @@ public class StructureAnchorBlockEntity extends BlockEntity {
                 }
             }
         }
-        final List<String> previousTags = new ArrayList<>(this.connectors.size());
-        for (final Connector old : this.connectors) {
-            previousTags.add(old.tag == null ? "" : old.tag);
-        }
         this.connectors.clear();
         if (list != null) {
             for (final Connector c : list) {
@@ -1269,13 +1267,7 @@ public class StructureAnchorBlockEntity extends BlockEntity {
                     break;
                 }
                 if (c != null) {
-                    final int idx = this.connectors.size();
-                    final Connector cleaned = c.sanitized();
-                    // 13.9f: protocol 2 carries no socket tag — preserve the existing tag at this index.
-                    if (cleaned.tag.isEmpty() && idx < previousTags.size() && !previousTags.get(idx).isEmpty()) {
-                        cleaned.tag = previousTags.get(idx);
-                    }
-                    this.connectors.add(cleaned);
+                    this.connectors.add(c.sanitized());
                 }
             }
         }

@@ -460,6 +460,46 @@ public final class MapgenCommands {
                                                 .suggests(MAP_FLAG_SUGGEST)
                                                 .executes(ctx -> executeVariant(ctx,
                                                         StringArgumentType.getString(ctx, "opts")))))))
+                // 13.9: socket rules & banSameTemplate (/fm mapgen rule list|add|remove|clear|test|bansame).
+                .then(Commands.literal("rule")
+                        .then(Commands.literal("list")
+                                .executes(ctx -> executeRuleList(ctx, null))
+                                .then(Commands.argument("opts", StringArgumentType.greedyString())
+                                        .executes(ctx -> executeRuleList(ctx, StringArgumentType.getString(ctx, "opts")))))
+                        .then(Commands.literal("add")
+                                .then(Commands.argument("source", StringArgumentType.string())
+                                        .then(Commands.argument("target", StringArgumentType.string())
+                                                .executes(ctx -> executeRuleAdd(ctx, null))
+                                                .then(Commands.argument("opts", StringArgumentType.greedyString())
+                                                        .executes(ctx -> executeRuleAdd(ctx, StringArgumentType.getString(ctx, "opts")))))))
+                        .then(Commands.literal("remove")
+                                .then(Commands.argument("id", StringArgumentType.word())
+                                        .executes(ctx -> executeRuleRemove(ctx, StringArgumentType.getString(ctx, "id"), null))
+                                        .then(Commands.argument("opts", StringArgumentType.greedyString())
+                                                .executes(ctx -> executeRuleRemove(ctx, StringArgumentType.getString(ctx, "id"),
+                                                        StringArgumentType.getString(ctx, "opts"))))))
+                        .then(Commands.literal("clear")
+                                .executes(ctx -> executeRuleClear(ctx, null))
+                                .then(Commands.argument("opts", StringArgumentType.greedyString())
+                                        .executes(ctx -> executeRuleClear(ctx, StringArgumentType.getString(ctx, "opts")))))
+                        .then(Commands.literal("test")
+                                .then(Commands.argument("source", StringArgumentType.string())
+                                        .then(Commands.argument("target", StringArgumentType.string())
+                                                .executes(ctx -> executeRuleTest(ctx, null))
+                                                .then(Commands.argument("opts", StringArgumentType.greedyString())
+                                                        .executes(ctx -> executeRuleTest(ctx, StringArgumentType.getString(ctx, "opts")))))))
+                        .then(Commands.literal("bansame")
+                                .then(Commands.argument("state", StringArgumentType.word())
+                                        .executes(ctx -> executeRuleBanSame(ctx, StringArgumentType.getString(ctx, "state"), null))
+                                        .then(Commands.argument("opts", StringArgumentType.greedyString())
+                                                .executes(ctx -> executeRuleBanSame(ctx, StringArgumentType.getString(ctx, "state"),
+                                                        StringArgumentType.getString(ctx, "opts"))))))
+                        .then(Commands.literal("duplicate")
+                                .then(Commands.argument("state", StringArgumentType.word())
+                                        .executes(ctx -> executeRuleBanSame(ctx, StringArgumentType.getString(ctx, "state"), null))
+                                        .then(Commands.argument("opts", StringArgumentType.greedyString())
+                                                .executes(ctx -> executeRuleBanSame(ctx, StringArgumentType.getString(ctx, "state"),
+                                                        StringArgumentType.getString(ctx, "opts")))))))
                 // B4 (batch-2): native elevator list/bind/unbind (OP2 inherited from this tree).
                 .then(com.physmod.elevator.ElevatorCommands.build());
     }
@@ -998,10 +1038,11 @@ public final class MapgenCommands {
             // A4 (batch-2): vertical types are implicitly aligned + rotation-locked (NONE/NONE).
             final String joint = com.physmod.mapgen.gen.ConnectorMatcher.isVerticalType(c.type())
                     ? "vertical-locked" : c.isAligned() ? "aligned" : "rollable";
+            final String tag = c.tag() == null || c.tag().isEmpty() ? "-" : c.tag();
             source.sendSuccess(() -> Component.translatable("command.frontmine.mapgen.template.info_connector",
                     idx, fmt(c.relX()), fmt(c.relY()), fmt(c.relZ()), c.direction().getName(),
                     c.type().isEmpty() ? "-" : c.type(), c.zone().isEmpty() ? "-" : c.zone(),
-                    joint), false);
+                    joint, tag), false);
         }
         return 1;
     }
@@ -1745,6 +1786,351 @@ public final class MapgenCommands {
             return 0;
         }
         return runClear(sender.createCommandSourceStack(), mapId);
+    }
+
+    // ------------------------------------------------------------------
+    // 13.9: Socket rules (/fm mapgen rule ...) & GUI wrapper
+    // ------------------------------------------------------------------
+
+    @Nullable
+    private static String parseRuleMapOpt(final CommandSourceStack source, @Nullable final String opts) {
+        final MapgenSavedData data = MapgenSavedData.get(source.getLevel());
+        String mapId = data.activeMapId();
+        if (opts != null && !opts.isBlank()) {
+            for (final String tok : opts.trim().split("\\s+")) {
+                if (tok.startsWith("map=")) {
+                    mapId = MapTemplate.sanitizeId(tok.substring(4));
+                } else {
+                    source.sendFailure(Component.translatable("command.frontmine.mapgen.rule.bad_opt", tok));
+                    return null;
+                }
+            }
+        }
+        if (!data.hasMap(mapId)) {
+            source.sendFailure(Component.translatable("command.frontmine.mapgen.rule.map_not_found", mapId));
+            return null;
+        }
+        return mapId;
+    }
+
+    private static int executeRuleList(final CommandContext<CommandSourceStack> ctx, @Nullable final String opts) {
+        final CommandSourceStack source = ctx.getSource();
+        final String mapId = parseRuleMapOpt(source, opts);
+        if (mapId == null) {
+            return 0;
+        }
+        final MapgenSavedData data = MapgenSavedData.get(source.getLevel());
+        final MapProject project = data.project(mapId);
+        final java.util.List<com.physmod.mapgen.model.SocketRule> rules =
+                project == null ? java.util.List.of() : project.socketRules().rules();
+        final boolean banSame = project != null && project.banSameTemplate();
+        source.sendSuccess(() -> Component.translatable("command.frontmine.mapgen.rule.list_header",
+                mapId, rules.size(), banSame ? "on" : "off"), false);
+        if (rules.isEmpty()) {
+            source.sendSuccess(() -> Component.translatable("command.frontmine.mapgen.rule.list_empty"), false);
+            return 1;
+        }
+        for (final com.physmod.mapgen.model.SocketRule r : rules) {
+            final String action = r.deny() ? "DENY" : "ALLOW";
+            final String dir = r.directed() ? "directed" : "sym";
+            source.sendSuccess(() -> Component.translatable("command.frontmine.mapgen.rule.list_line",
+                    r.id(), r.source().format(), r.target().format(), action, dir, r.scope().format()), false);
+        }
+        return 1;
+    }
+
+    private static int executeRuleAdd(final CommandContext<CommandSourceStack> ctx, @Nullable final String opts) {
+        final CommandSourceStack source = ctx.getSource();
+        if (!requireEnabled(source)) {
+            return 0;
+        }
+        final String rawSrc = StringArgumentType.getString(ctx, "source");
+        final String rawTgt = StringArgumentType.getString(ctx, "target");
+        final com.physmod.mapgen.model.SocketTagSelector src = com.physmod.mapgen.model.SocketTagSelector.parse(rawSrc);
+        if (src == null) {
+            source.sendFailure(Component.translatable("command.frontmine.mapgen.rule.bad_selector", rawSrc));
+            return 0;
+        }
+        final com.physmod.mapgen.model.SocketTagSelector tgt = com.physmod.mapgen.model.SocketTagSelector.parse(rawTgt);
+        if (tgt == null) {
+            source.sendFailure(Component.translatable("command.frontmine.mapgen.rule.bad_selector", rawTgt));
+            return 0;
+        }
+        final MapgenSavedData data = MapgenSavedData.get(source.getLevel());
+        String mapId = data.activeMapId();
+        boolean deny = false;
+        boolean directed = false;
+        String localZone = null;
+        String fromZone = null;
+        String toZone = null;
+        String ruleId = "";
+        if (opts != null && !opts.isBlank()) {
+            for (final String tok : opts.trim().split("\\s+")) {
+                if ("allow".equalsIgnoreCase(tok)) {
+                    deny = false;
+                } else if ("deny".equalsIgnoreCase(tok)) {
+                    deny = true;
+                } else if ("directed".equalsIgnoreCase(tok)) {
+                    directed = true;
+                } else if (tok.startsWith("local=")) {
+                    localZone = tok.substring(6);
+                } else if (tok.startsWith("from=")) {
+                    fromZone = tok.substring(5);
+                } else if (tok.startsWith("to=")) {
+                    toZone = tok.substring(3);
+                } else if (tok.startsWith("map=")) {
+                    mapId = MapTemplate.sanitizeId(tok.substring(4));
+                } else if (tok.startsWith("id=")) {
+                    ruleId = tok.substring(3);
+                } else {
+                    source.sendFailure(Component.translatable("command.frontmine.mapgen.rule.bad_opt", tok));
+                    return 0;
+                }
+            }
+        }
+        if (!data.hasMap(mapId)) {
+            source.sendFailure(Component.translatable("command.frontmine.mapgen.rule.map_not_found", mapId));
+            return 0;
+        }
+        final com.physmod.mapgen.model.SocketScope scope;
+        if (localZone != null && (fromZone != null || toZone != null)) {
+            source.sendFailure(Component.translatable("command.frontmine.mapgen.rule.bad_scope", "local+gate"));
+            return 0;
+        } else if (localZone != null) {
+            scope = com.physmod.mapgen.model.SocketScope.local(localZone);
+        } else if (fromZone != null || toZone != null) {
+            if (fromZone == null || toZone == null) {
+                source.sendFailure(Component.translatable("command.frontmine.mapgen.rule.bad_scope", "gate needs from= and to="));
+                return 0;
+            }
+            scope = com.physmod.mapgen.model.SocketScope.gate(fromZone, toZone);
+        } else {
+            scope = com.physmod.mapgen.model.SocketScope.map();
+        }
+        return runRuleAddInternal(source, data, mapId, ruleId, src, tgt, deny, directed, scope);
+    }
+
+    private static int runRuleAddInternal(final CommandSourceStack source, final MapgenSavedData data,
+                                          final String mapId, final String ruleId,
+                                          final com.physmod.mapgen.model.SocketTagSelector src,
+                                          final com.physmod.mapgen.model.SocketTagSelector tgt,
+                                          final boolean deny, final boolean directed,
+                                          final com.physmod.mapgen.model.SocketScope scope) {
+        if (!scope.isValid()) {
+            source.sendFailure(Component.translatable("command.frontmine.mapgen.rule.bad_scope", scope.format()));
+            return 0;
+        }
+        final MapProject project = data.project(mapId);
+        if (project == null) {
+            source.sendFailure(Component.translatable("command.frontmine.mapgen.rule.map_not_found", mapId));
+            return 0;
+        }
+        if (scope.isLocalOrGate()) {
+            final java.util.Set<String> zones = project.zones();
+            if (!zones.contains(scope.fromZone())) {
+                source.sendFailure(Component.translatable("command.frontmine.mapgen.rule.bad_zone", scope.fromZone(), mapId));
+                return 0;
+            }
+            if (scope.kind() == com.physmod.mapgen.model.SocketScope.Kind.GATE && !zones.contains(scope.toZone())) {
+                source.sendFailure(Component.translatable("command.frontmine.mapgen.rule.bad_zone", scope.toZone(), mapId));
+                return 0;
+            }
+        }
+        if (project.socketRules().rules().size() >= com.physmod.mapgen.model.SocketRuleSet.MAX_RULES) {
+            source.sendFailure(Component.translatable("command.frontmine.mapgen.rule.cap",
+                    com.physmod.mapgen.model.SocketRuleSet.MAX_RULES));
+            return 0;
+        }
+        final com.physmod.mapgen.model.SocketRule rule =
+                new com.physmod.mapgen.model.SocketRule(ruleId, src, tgt, deny, directed, scope);
+        if (!data.addSocketRule(mapId, rule)) {
+            source.sendFailure(Component.translatable("command.frontmine.mapgen.rule.exists",
+                    ruleId == null || ruleId.isEmpty() ? "<auto>" : ruleId));
+            return 0;
+        }
+        final java.util.List<com.physmod.mapgen.model.SocketRule> all = project.socketRules().rules();
+        final String addedId = all.isEmpty() ? rule.id() : all.get(all.size() - 1).id();
+        source.sendSuccess(() -> Component.translatable("command.frontmine.mapgen.rule.added",
+                addedId, src.format(), tgt.format(), deny ? "DENY" : "ALLOW", scope.format()), true);
+        return 1;
+    }
+
+    private static int executeRuleRemove(final CommandContext<CommandSourceStack> ctx,
+                                         final String ruleId, @Nullable final String opts) {
+        final CommandSourceStack source = ctx.getSource();
+        if (!requireEnabled(source)) {
+            return 0;
+        }
+        final String mapId = parseRuleMapOpt(source, opts);
+        if (mapId == null) {
+            return 0;
+        }
+        final MapgenSavedData data = MapgenSavedData.get(source.getLevel());
+        if (!data.removeSocketRule(mapId, ruleId)) {
+            source.sendFailure(Component.translatable("command.frontmine.mapgen.rule.not_found", ruleId, mapId));
+            return 0;
+        }
+        source.sendSuccess(() -> Component.translatable("command.frontmine.mapgen.rule.removed", ruleId, mapId), true);
+        return 1;
+    }
+
+    private static int executeRuleClear(final CommandContext<CommandSourceStack> ctx, @Nullable final String opts) {
+        final CommandSourceStack source = ctx.getSource();
+        if (!requireEnabled(source)) {
+            return 0;
+        }
+        final String mapId = parseRuleMapOpt(source, opts);
+        if (mapId == null) {
+            return 0;
+        }
+        final MapgenSavedData data = MapgenSavedData.get(source.getLevel());
+        final int removed = data.clearSocketRules(mapId);
+        source.sendSuccess(() -> Component.translatable("command.frontmine.mapgen.rule.cleared", removed, mapId), true);
+        return 1;
+    }
+
+    private static int executeRuleBanSame(final CommandContext<CommandSourceStack> ctx,
+                                          final String state, @Nullable final String opts) {
+        final CommandSourceStack source = ctx.getSource();
+        if (!requireEnabled(source)) {
+            return 0;
+        }
+        final boolean ban;
+        if ("on".equalsIgnoreCase(state) || "true".equalsIgnoreCase(state)) {
+            ban = true;
+        } else if ("off".equalsIgnoreCase(state) || "false".equalsIgnoreCase(state)) {
+            ban = false;
+        } else {
+            source.sendFailure(Component.translatable("command.frontmine.mapgen.rule.bad_opt", state));
+            return 0;
+        }
+        final String mapId = parseRuleMapOpt(source, opts);
+        if (mapId == null) {
+            return 0;
+        }
+        final MapgenSavedData data = MapgenSavedData.get(source.getLevel());
+        data.setBanSameTemplate(mapId, ban);
+        source.sendSuccess(() -> Component.translatable("command.frontmine.mapgen.rule.duplicate_set",
+                mapId, ban ? "on" : "off"), true);
+        return 1;
+    }
+
+    private static int executeRuleTest(final CommandContext<CommandSourceStack> ctx, @Nullable final String opts) {
+        final CommandSourceStack source = ctx.getSource();
+        if (!requireEnabled(source)) {
+            return 0;
+        }
+        final String rawSrc = StringArgumentType.getString(ctx, "source");
+        final String rawTgt = StringArgumentType.getString(ctx, "target");
+        final com.physmod.mapgen.model.SocketTagSelector srcSel = com.physmod.mapgen.model.SocketTagSelector.parse(rawSrc);
+        final com.physmod.mapgen.model.SocketTagSelector tgtSel = com.physmod.mapgen.model.SocketTagSelector.parse(rawTgt);
+        if (srcSel == null || tgtSel == null) {
+            source.sendFailure(Component.translatable("command.frontmine.mapgen.rule.bad_selector",
+                    srcSel == null ? rawSrc : rawTgt));
+            return 0;
+        }
+        final MapgenSavedData data = MapgenSavedData.get(source.getLevel());
+        String mapId = data.activeMapId();
+        String tagA = "";
+        String tagB = "";
+        String typeA = "room_door";
+        String typeB = "room_door";
+        String zoneA = "core";
+        String zoneB = "core";
+        if (opts != null && !opts.isBlank()) {
+            for (final String tok : opts.trim().split("\\s+")) {
+                if (tok.startsWith("tagA=")) tagA = tok.substring(5);
+                else if (tok.startsWith("tagB=")) tagB = tok.substring(5);
+                else if (tok.startsWith("typeA=")) typeA = tok.substring(6);
+                else if (tok.startsWith("typeB=")) typeB = tok.substring(6);
+                else if (tok.startsWith("zoneA=")) zoneA = tok.substring(6);
+                else if (tok.startsWith("zoneB=")) zoneB = tok.substring(6);
+                else if (tok.startsWith("map=")) mapId = MapTemplate.sanitizeId(tok.substring(4));
+                else {
+                    source.sendFailure(Component.translatable("command.frontmine.mapgen.rule.bad_opt", tok));
+                    return 0;
+                }
+            }
+        }
+        if (!data.hasMap(mapId)) {
+            source.sendFailure(Component.translatable("command.frontmine.mapgen.rule.map_not_found", mapId));
+            return 0;
+        }
+        final MapProject project = data.project(mapId);
+        final TemplateConnector a = new TemplateConnector(0, 0, 0, net.minecraft.core.Direction.NORTH, typeA, zoneA, 0, null, tagA);
+        final TemplateConnector b = new TemplateConnector(0, 0, 0, net.minecraft.core.Direction.SOUTH, typeB, zoneB, 0, null, tagB);
+        final boolean legacy = com.physmod.mapgen.gen.ConnectorMatcher.compatible(a, b);
+        final com.physmod.mapgen.gen.SocketRuleEngine.Verdict v =
+                com.physmod.mapgen.gen.SocketRuleEngine.verdict(
+                        project == null ? null : project.socketRules(),
+                        project != null && project.banSameTemplate(),
+                        "tpl_a", "tpl_b",
+                        net.minecraft.core.Direction.NORTH, net.minecraft.core.Direction.SOUTH,
+                        a, b, zoneA, zoneB);
+        final String ruleInfo = v.ruleId() == null ? v.reason().name() : (v.reason().name() + ":" + v.ruleId());
+        final String fZoneA = zoneA;
+        final String fZoneB = zoneB;
+        source.sendSuccess(() -> Component.translatable("command.frontmine.mapgen.rule.test_result",
+                ruleInfo, String.valueOf(v.compatible()), String.valueOf(legacy), fZoneA, fZoneB), false);
+        return 1;
+    }
+
+    /** GUI wrapper invoked by {@code C2SMapgenSocketRulePacket} (Creative/cooldown already verified). */
+    public static int runSocketRuleForGui(final ServerPlayer sender, final int action,
+                                          final String mapId, final String ruleId,
+                                          final String source, final String target,
+                                          final boolean deny, final boolean directed,
+                                          final String scopeKind, final String fromZone,
+                                          final String toZone, final boolean banSameTemplate) {
+        final CommandSourceStack stack = sender.createCommandSourceStack();
+        final MapgenSavedData data = MapgenSavedData.get(sender.serverLevel());
+        if (!data.hasMap(mapId)) {
+            stack.sendFailure(Component.translatable("command.frontmine.mapgen.rule.map_not_found", mapId));
+            return 0;
+        }
+        return switch (action) {
+            case com.physmod.mapgen.network.C2SMapgenSocketRulePacket.ACTION_UPSERT -> {
+                final com.physmod.mapgen.model.SocketTagSelector src =
+                        com.physmod.mapgen.model.SocketTagSelector.parse(source);
+                if (src == null) {
+                    stack.sendFailure(Component.translatable("command.frontmine.mapgen.rule.bad_selector", source));
+                    yield 0;
+                }
+                final com.physmod.mapgen.model.SocketTagSelector tgt =
+                        com.physmod.mapgen.model.SocketTagSelector.parse(target);
+                if (tgt == null) {
+                    stack.sendFailure(Component.translatable("command.frontmine.mapgen.rule.bad_selector", target));
+                    yield 0;
+                }
+                final com.physmod.mapgen.model.SocketScope scope = switch (scopeKind) {
+                    case "local" -> com.physmod.mapgen.model.SocketScope.local(fromZone);
+                    case "gate" -> com.physmod.mapgen.model.SocketScope.gate(fromZone, toZone);
+                    default -> com.physmod.mapgen.model.SocketScope.map();
+                };
+                yield runRuleAddInternal(stack, data, mapId, ruleId == null ? "" : ruleId,
+                        src, tgt, deny, directed, scope);
+            }
+            case com.physmod.mapgen.network.C2SMapgenSocketRulePacket.ACTION_REMOVE -> {
+                if (!data.removeSocketRule(mapId, ruleId)) {
+                    stack.sendFailure(Component.translatable("command.frontmine.mapgen.rule.not_found", ruleId, mapId));
+                    yield 0;
+                }
+                stack.sendSuccess(() -> Component.translatable("command.frontmine.mapgen.rule.removed", ruleId, mapId), true);
+                yield 1;
+            }
+            case com.physmod.mapgen.network.C2SMapgenSocketRulePacket.ACTION_CLEAR -> {
+                final int removed = data.clearSocketRules(mapId);
+                stack.sendSuccess(() -> Component.translatable("command.frontmine.mapgen.rule.cleared", removed, mapId), true);
+                yield 1;
+            }
+            case com.physmod.mapgen.network.C2SMapgenSocketRulePacket.ACTION_SET_BAN_SAME -> {
+                data.setBanSameTemplate(mapId, banSameTemplate);
+                stack.sendSuccess(() -> Component.translatable("command.frontmine.mapgen.rule.duplicate_set",
+                        mapId, banSameTemplate ? "on" : "off"), true);
+                yield 1;
+            }
+            default -> 0;
+        };
     }
 
     /**

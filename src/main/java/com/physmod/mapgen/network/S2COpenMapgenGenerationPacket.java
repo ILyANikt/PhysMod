@@ -10,6 +10,10 @@ import com.physmod.mapgen.model.MapPlan;
 import com.physmod.mapgen.model.MapTemplate;
 import com.physmod.mapgen.model.MapgenBudgets;
 import com.physmod.mapgen.model.PlacedNode;
+import com.physmod.mapgen.model.SocketRule;
+import com.physmod.mapgen.model.SocketRuleSet;
+import com.physmod.mapgen.model.SocketScope;
+import com.physmod.mapgen.model.SocketTagSelector;
 import com.physmod.mapgen.model.TemplateRole;
 import com.physmod.mapgen.place.TemplatePlacer;
 import io.netty.handler.codec.DecoderException;
@@ -62,7 +66,25 @@ public record S2COpenMapgenGenerationPacket(
         boolean banDeadEnds,
         List<ZoneClass> zoneClasses,
         List<ZoneAllow> zoneAllows,
-        List<ZoneWeight> zoneWeights) {
+        List<ZoneWeight> zoneWeights,
+        List<SocketRuleInfo> socketRules,
+        boolean banSameTemplate) {
+
+    /** 13.9 compatible 19-arg constructor (defaults to empty socket rules and {@code banSameTemplate=false}). */
+    public S2COpenMapgenGenerationPacket(
+            List<GenTemplate> templates, List<String> mapIds, String activeMapId, String mapId,
+            BudgetInfo budgets, List<ZoneInfo> zones, List<LandmarkInfo> landmarks,
+            List<RoleQuota> roleQuotas, List<ZoneRoleQuota> zoneRoleQuotas,
+            List<ZoneTemplateQuota> zoneTemplateQuotas, @Nullable PlanInfo plan,
+            int blocksPerTick, int pendingJobs, List<Component> variantWarnings,
+            String layoutMode, boolean banDeadEnds, List<ZoneClass> zoneClasses,
+            List<ZoneAllow> zoneAllows, List<ZoneWeight> zoneWeights) {
+        this(templates, mapIds, activeMapId, mapId, budgets, zones, landmarks,
+                roleQuotas, zoneRoleQuotas, zoneTemplateQuotas, plan,
+                blocksPerTick, pendingJobs, variantWarnings,
+                layoutMode, banDeadEnds, zoneClasses, zoneAllows, zoneWeights,
+                List.of(), false);
+    }
 
     /** Library row + per-map global weight override ({@code mapOverride} NaN = no override). */
     public record GenTemplate(String id, String zone, String role, double weight, int quota,
@@ -104,6 +126,12 @@ public record S2COpenMapgenGenerationPacket(
     public record ZoneWeight(String zone, String templateId, double weight) {
     }
 
+    /** 13.9: one per-map socket docking rule snapshot. */
+    public record SocketRuleInfo(String id, String source, String target,
+                                 boolean deny, boolean directed,
+                                 String scope, String fromZone, String toZone) {
+    }
+
     /** Last-plan stats + raw encoded validationMessage (decoded client-side via the shared command renderer). */
     public record PlanInfo(long seed, int nodes, int landmarks, int edges, int caps, int totalBlocks,
                            boolean connected, boolean hasBbox,
@@ -118,6 +146,8 @@ public record S2COpenMapgenGenerationPacket(
     private static final int MAX_ZONE_ALLOWS = MapProject.MAX_ZONES * MapProject.MAX_ZONE_ALLOWED;
     /** 13.8: weight overrides across all zones (at most one per zone per library template). */
     private static final int MAX_ZONE_WEIGHTS = MapProject.MAX_ZONES * TemplateLibrary.MAX_TEMPLATES;
+    /** 13.9: per-map socket rules cap. */
+    public static final int MAX_SOCKET_RULES = SocketRuleSet.MAX_RULES;
 
     /** Builds the full snapshot from live server state (server thread). */
     public static S2COpenMapgenGenerationPacket fromServer(final ServerPlayer player) {
@@ -221,6 +251,16 @@ public record S2COpenMapgenGenerationPacket(
             }
         }
 
+        final List<SocketRuleInfo> socketRules = new ArrayList<>();
+        if (project != null && !project.socketRules().isEmpty()) {
+            for (final SocketRule r : project.socketRules().rules()) {
+                final String scopeKind = r.scope().kind().name().toLowerCase(java.util.Locale.ROOT);
+                socketRules.add(new SocketRuleInfo(r.id(), r.source().format(), r.target().format(),
+                        r.deny(), r.directed(), scopeKind, r.scope().fromZone(), r.scope().toZone()));
+            }
+        }
+        final boolean banSameTemplate = project != null && project.banSameTemplate();
+
         // M-1 (13.6 audit): defensive wire bounds — even a corrupt/legacy in-memory state must never
         // emit more entries than decode() accepts (an over-cap zone list used to kick the client with
         // a DecoderException). MapProject now caps rule-only zone creation too; this is belt-and-braces.
@@ -239,7 +279,9 @@ public record S2COpenMapgenGenerationPacket(
                 project != null && project.banDeadEnds(),
                 wireBound(zoneClasses, MapProject.MAX_ZONES),
                 wireBound(zoneAllows, MAX_ZONE_ALLOWS),
-                wireBound(zoneWeights, MAX_ZONE_WEIGHTS));
+                wireBound(zoneWeights, MAX_ZONE_WEIGHTS),
+                wireBound(socketRules, MAX_SOCKET_RULES),
+                banSameTemplate);
     }
 
     /**
@@ -361,6 +403,26 @@ public record S2COpenMapgenGenerationPacket(
             buf.writeUtf(zw.templateId, MapTemplate.MAX_ID_LEN);
             buf.writeDouble(zw.weight);
         }
+        // 13.9: socket rules + banSameTemplate (wireBound to MAX_SOCKET_RULES).
+        final List<SocketRuleInfo> boundedRules = wireBound(
+                msg.socketRules == null ? List.of() : msg.socketRules, MAX_SOCKET_RULES);
+        buf.writeVarInt(boundedRules.size());
+        for (final SocketRuleInfo r : boundedRules) {
+            buf.writeUtf(r.id == null ? "" : r.id, SocketRule.MAX_ID_LEN);
+            buf.writeUtf(r.source == null ? "any" : r.source, SocketTagSelector.MAX_TEXT_LEN);
+            buf.writeUtf(r.target == null ? "any" : r.target, SocketTagSelector.MAX_TEXT_LEN);
+            buf.writeBoolean(r.deny);
+            buf.writeBoolean(r.directed);
+            final String sc = r.scope == null ? "map" : r.scope;
+            buf.writeUtf(sc, 8);
+            if ("local".equals(sc) || "gate".equals(sc)) {
+                buf.writeUtf(r.fromZone == null ? "" : r.fromZone, MapTemplate.MAX_ID_LEN);
+            }
+            if ("gate".equals(sc)) {
+                buf.writeUtf(r.toZone == null ? "" : r.toZone, MapTemplate.MAX_ID_LEN);
+            }
+        }
+        buf.writeBoolean(msg.banSameTemplate);
     }
 
     public static S2COpenMapgenGenerationPacket decode(final FriendlyByteBuf buf) {
@@ -517,9 +579,52 @@ public record S2COpenMapgenGenerationPacket(
             }
             zoneWeights.add(new ZoneWeight(zone, tpl, w));
         }
+        // 13.9: socket rules + banSameTemplate (strict decode).
+        final int srCount = buf.readVarInt();
+        if (srCount < 0 || srCount > MAX_SOCKET_RULES) {
+            throw new DecoderException("Mapgen generation socket-rule count out of range: " + srCount);
+        }
+        final List<SocketRuleInfo> socketRules = new ArrayList<>(srCount);
+        for (int i = 0; i < srCount; i++) {
+            final String id = buf.readUtf(SocketRule.MAX_ID_LEN);
+            final String rawSource = buf.readUtf(SocketTagSelector.MAX_TEXT_LEN);
+            final String rawTarget = buf.readUtf(SocketTagSelector.MAX_TEXT_LEN);
+            if (SocketTagSelector.parse(rawSource) == null) {
+                throw new DecoderException("Invalid socket rule source selector: " + rawSource);
+            }
+            if (SocketTagSelector.parse(rawTarget) == null) {
+                throw new DecoderException("Invalid socket rule target selector: " + rawTarget);
+            }
+            final boolean deny = buf.readBoolean();
+            final boolean directed = buf.readBoolean();
+            final String scope = buf.readUtf(8);
+            final String fromZone;
+            final String toZone;
+            if ("map".equals(scope)) {
+                fromZone = "";
+                toZone = "";
+            } else if ("local".equals(scope)) {
+                fromZone = buf.readUtf(MapTemplate.MAX_ID_LEN);
+                toZone = "";
+                if (fromZone.isEmpty() || !SocketScope.local(fromZone).isValid()) {
+                    throw new DecoderException("Invalid local socket rule scope zone: " + fromZone);
+                }
+            } else if ("gate".equals(scope)) {
+                fromZone = buf.readUtf(MapTemplate.MAX_ID_LEN);
+                toZone = buf.readUtf(MapTemplate.MAX_ID_LEN);
+                if (fromZone.isEmpty() || toZone.isEmpty() || fromZone.equals(toZone)
+                        || !SocketScope.gate(fromZone, toZone).isValid()) {
+                    throw new DecoderException("Invalid gate socket rule scope: " + fromZone + " -> " + toZone);
+                }
+            } else {
+                throw new DecoderException("Invalid socket rule scope: " + scope);
+            }
+            socketRules.add(new SocketRuleInfo(id, rawSource, rawTarget, deny, directed, scope, fromZone, toZone));
+        }
+        final boolean banSameTemplate = buf.readBoolean();
         return new S2COpenMapgenGenerationPacket(templates, mapIds, activeMapId, mapId, budgets, zones, landmarks,
                 roleQuotas, zoneRoleQuotas, zoneTemplateQuotas, plan, blocksPerTick, pendingJobs, warnings,
-                layoutMode, banDeadEnds, zoneClasses, zoneAllows, zoneWeights);
+                layoutMode, banDeadEnds, zoneClasses, zoneAllows, zoneWeights, socketRules, banSameTemplate);
     }
 
     public static void handle(final S2COpenMapgenGenerationPacket msg, final Supplier<NetworkEvent.Context> ctx) {

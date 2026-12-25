@@ -78,7 +78,13 @@ public final class StructureCommands {
                                 .then(Commands.literal("remove")
                                         .then(Commands.argument("idx", com.mojang.brigadier.arguments.IntegerArgumentType.integer(0))
                                                 .executes(ctx -> executeConnectorRemove(ctx,
-                                                        com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "idx"))))))
+                                                        com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "idx")))))
+                                .then(Commands.literal("tag")
+                                        .then(Commands.argument("idx", com.mojang.brigadier.arguments.IntegerArgumentType.integer(0))
+                                                .then(Commands.argument("tag", com.mojang.brigadier.arguments.StringArgumentType.word())
+                                                        .executes(ctx -> executeConnectorTag(ctx,
+                                                                com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "idx"),
+                                                                com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "tag")))))))
                         // landmark <name>
                         .then(Commands.literal("landmark")
                                 .then(Commands.argument("name", com.mojang.brigadier.arguments.StringArgumentType.word())
@@ -185,6 +191,36 @@ public final class StructureCommands {
         return 1;
     }
 
+    private static int executeConnectorTag(final CommandContext<CommandSourceStack> ctx,
+                                           final int idx, final String rawTag) {
+        final CommandSourceStack source = ctx.getSource();
+        final StructureAnchorBlockEntity be = requireAnchor(ctx);
+        if (be == null) {
+            return 0;
+        }
+        final java.util.List<StructureAnchorBlockEntity.Connector> list = be.getConnectors();
+        if (idx < 0 || idx >= list.size()) {
+            source.sendFailure(Component.translatable("command.frontmine.anchor.connector_bad_index", idx));
+            return 0;
+        }
+        final String cleaned;
+        if ("-".equals(rawTag)) {
+            cleaned = "";
+        } else {
+            cleaned = com.physmod.mapgen.model.TemplateConnector.cleanTag(rawTag);
+            if (cleaned.isEmpty()) {
+                source.sendFailure(Component.translatable("command.frontmine.anchor.bad_tag", rawTag));
+                return 0;
+            }
+        }
+        final StructureAnchorBlockEntity.Connector c = list.get(idx).copy();
+        c.tag = cleaned;
+        be.updateConnector(idx, c);
+        source.sendSuccess(() -> Component.translatable("command.frontmine.anchor.connector_tag_set",
+                idx, cleaned.isEmpty() ? "-" : cleaned), true);
+        return 1;
+    }
+
     private static int executeLandmark(final CommandContext<CommandSourceStack> ctx, final String name) {
         final CommandSourceStack source = ctx.getSource();
         final StructureAnchorBlockEntity be = requireAnchor(ctx);
@@ -260,10 +296,11 @@ public final class StructureCommands {
             final String dirName = Direction.from3DDataValue(c.direction).getName();
             final String joint = c.joint == StructureAnchorBlockEntity.JOINT_ALIGNED ? "aligned" : "rollable";
             final String target = c.targetRef == null ? "-" : c.targetRef;
+            final String tag = c.tag == null || c.tag.isEmpty() ? "-" : c.tag;
             source.sendSuccess(() -> Component.translatable("command.frontmine.anchor.info.connector",
                     idx, fmt(c.relOffsetX), fmt(c.relOffsetY), fmt(c.relOffsetZ), dirName,
                     c.connectorType.isEmpty() ? "-" : c.connectorType,
-                    c.zoneGroup.isEmpty() ? "-" : c.zoneGroup, joint, target), false);
+                    c.zoneGroup.isEmpty() ? "-" : c.zoneGroup, joint, target, tag), false);
         }
         return 1;
     }

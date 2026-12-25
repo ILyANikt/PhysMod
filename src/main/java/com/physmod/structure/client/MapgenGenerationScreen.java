@@ -61,6 +61,8 @@ public class MapgenGenerationScreen extends Screen {
     private static final int CELL_GAP = 3;
     /** 13.8: armed confirmation button width (matches {@code MapgenLibraryScreen} REMOVE_CONFIRM_W). */
     private static final int CONFIRM_W = 34;
+    /** 13.9f: sockets add-row scope draft button width (fits "gate:zone_a->zone_b"). */
+    private static final int SOCKET_SCOPE_W = 96;
     /** 13.8: landmark add mirror selector — serials sent in the packet / lang keys shown (0..2). */
     private static final String[] MIRROR_SERIALS = {"none", "left_right", "front_back"};
     private static final String[] MIRROR_KEYS = {
@@ -77,7 +79,8 @@ public class MapgenGenerationScreen extends Screen {
     private static final int TAB_LANDMARKS = 5;
     private static final int TAB_PLAN = 6;
     private static final int TAB_MAPS = 7;
-    private static final int TAB_COUNT = 8;
+    private static final int TAB_SOCKETS = 8;
+    private static final int TAB_COUNT = 9;
 
     // --- snapshot data (refreshed in place) ---
     private final List<GenTemplate> templates = new ArrayList<>();
@@ -101,6 +104,17 @@ public class MapgenGenerationScreen extends Screen {
     private final Map<String, String> zoneClasses = new LinkedHashMap<>();
     private final Map<String, Set<String>> zoneAllows = new LinkedHashMap<>();
     private final Map<String, Map<String, Double>> zoneWeights = new LinkedHashMap<>();
+    // 13.9: socket rules and banSameTemplate toggle (server-authoritative, refreshed in place).
+    private final List<S2COpenMapgenGenerationPacket.SocketRuleInfo> socketRules = new ArrayList<>();
+    private boolean banSameTemplate;
+    // 13.9: simple socket rule add-form draft state (no extra overlay needed).
+    private String socketDraftSource = "any";
+    private String socketDraftTarget = "any";
+    private boolean socketDraftDeny;
+    private boolean socketDraftDirected;
+    private int socketDraftScopeIdx; // 0=map, 1=local, 2=gate
+    private int socketDraftFromIdx;
+    private int socketDraftToIdx;
 
     // --- preserved drafts / UI state ---
     private int tab = TAB_BUDGETS;
@@ -209,7 +223,13 @@ public class MapgenGenerationScreen extends Screen {
         for (final var zw : s.zoneWeights()) {
             this.zoneWeights.computeIfAbsent(zw.zone(), k -> new LinkedHashMap<>()).put(zw.templateId(), zw.weight());
         }
+        this.socketRules.clear();
+        if (s.socketRules() != null) {
+            this.socketRules.addAll(s.socketRules());
+        }
+        this.banSameTemplate = s.banSameTemplate();
         normalizeLandmarkAdd();
+        normalizeSocketDraft();
     }
 
     /** 13.8: keeps the landmarks-tab add draft on a valid LANDMARK-role template (or "" when none). */
@@ -234,7 +254,16 @@ public class MapgenGenerationScreen extends Screen {
     public void updateSnapshot(final S2COpenMapgenGenerationPacket s) {
         final String seedDraft = this.seedBox == null ? "" : this.seedBox.getValue();
         final double sliderDraft = this.pacingSlider == null ? Double.NaN : this.pacingSlider.rawValue();
+        final String previousMapId = this.mapId;
         applySnapshot(s);
+        // 13.9f audit HIGH: an armed confirmation (regen / clear / lm: / map: / sr:) belongs to the old
+        // map and must never carry over after the snapshot switches to another map.
+        if (!this.mapId.equals(previousMapId)) {
+            this.pendingConfirm = null;
+            this.socketDraftScopeIdx = 0;
+            this.socketDraftFromIdx = 0;
+            this.socketDraftToIdx = 0;
+        }
         if (this.seedBox != null) {
             this.seedBox.setValue(seedDraft);
         }
@@ -270,6 +299,22 @@ public class MapgenGenerationScreen extends Screen {
             } else if (this.pendingConfirm.startsWith("map:")) {
                 final String id = this.pendingConfirm.substring(4);
                 if (!this.mapIds.contains(id)) {
+                    this.pendingConfirm = null;
+                }
+            } else if (this.pendingConfirm.startsWith("sr:")) {
+                final String id = this.pendingConfirm.substring(3);
+                if (!"*".equals(id)) {
+                    boolean found = false;
+                    for (final var r : this.socketRules) {
+                        if (r.id().equals(id)) {
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (!found) {
+                        this.pendingConfirm = null;
+                    }
+                } else if (this.socketRules.isEmpty()) {
                     this.pendingConfirm = null;
                 }
             }
@@ -400,7 +445,8 @@ public class MapgenGenerationScreen extends Screen {
 
     private void updateContentVisibility() {
         final boolean listTab = this.tab == TAB_TEMPLATES || this.tab == TAB_QUOTAS
-                || this.tab == TAB_ZONES || this.tab == TAB_LANDMARKS || this.tab == TAB_MAPS;
+                || this.tab == TAB_ZONES || this.tab == TAB_LANDMARKS || this.tab == TAB_MAPS
+                || this.tab == TAB_SOCKETS;
         final boolean showList = listTab && !editorOpen();
         if (this.list != null) {
             // AbstractSelectionList has no `visible` flag — add/remove it as a renderable widget instead.
@@ -433,6 +479,7 @@ public class MapgenGenerationScreen extends Screen {
             case TAB_ZONES -> "gui.frontmine.mapgengen.tab.zones";
             case TAB_LANDMARKS -> "gui.frontmine.mapgengen.tab.landmarks";
             case TAB_PLAN -> "gui.frontmine.mapgengen.tab.plan";
+            case TAB_SOCKETS -> "gui.frontmine.mapgengen.tab.sockets";
             default -> "gui.frontmine.mapgengen.tab.maps";
         };
         final Component c = Component.translatable(key);
@@ -471,6 +518,7 @@ public class MapgenGenerationScreen extends Screen {
         }
         final int idx = this.mapIds.indexOf(this.activeMapId);
         final String next = this.mapIds.get((idx + 1) % this.mapIds.size());
+        this.pendingConfirm = null; // 13.9f audit HIGH: armed confirm never follows a map switch
         send(C2SMapgenGenerationPacket.ACTION_USE_MAP, next, "", "", "", "", 0, 0, 0, 0, 0,
                 C2SMapgenGenerationPacket.SEED_FALLBACK);
     }
@@ -1120,6 +1168,18 @@ public class MapgenGenerationScreen extends Screen {
                         addEntry(new GenRow(RowKind.MAP_ROW, id, null));
                     }
                 }
+                case TAB_SOCKETS -> {
+                    addEntry(new GenRow(RowKind.SOCKET_DUP_ROW, "dup", null));
+                    addEntry(new GenRow(RowKind.SOCKET_ADD_ROW, "+rule", null));
+                    if (MapgenGenerationScreen.this.socketRules.isEmpty()) {
+                        addEntry(new GenRow(RowKind.SOCKET_EMPTY_ROW, "empty", null));
+                    } else {
+                        for (final var r : MapgenGenerationScreen.this.socketRules) {
+                            addEntry(new GenRow(RowKind.SOCKET_RULE, r.id(), r));
+                        }
+                        addEntry(new GenRow(RowKind.SOCKET_CLEAR_ROW, "clear", null));
+                    }
+                }
                 default -> {
                 }
             }
@@ -1129,7 +1189,8 @@ public class MapgenGenerationScreen extends Screen {
     private enum RowKind {
         TEMPLATE, ROLE_QUOTA, ZONE, LANDMARK, QUOTA_HEADER, ZONE_TPL_QUOTA, ZONE_QUOTA_HEADER,
         ZONE_ALLOW_HEADER, ZONE_ALLOW_ROW, ZONE_ALLOW_CLEAR, ZONE_WEIGHT_HEADER, ZONE_WEIGHT_ROW,
-        LANDMARK_ADD_ROW, MAP_CREATE_ROW, MAP_ROW
+        LANDMARK_ADD_ROW, MAP_CREATE_ROW, MAP_ROW,
+        SOCKET_DUP_ROW, SOCKET_ADD_ROW, SOCKET_RULE, SOCKET_CLEAR_ROW, SOCKET_EMPTY_ROW
     }
 
     private final class GenRow extends ObjectSelectionList.Entry<GenRow> {
@@ -1141,6 +1202,8 @@ public class MapgenGenerationScreen extends Screen {
         private final ZoneInfo zone;
         @Nullable
         private final LandmarkInfo landmark;
+        @Nullable
+        private final S2COpenMapgenGenerationPacket.SocketRuleInfo socketRule;
         private int rowLeft;
         private int rowTop;
         private int rowWidth;
@@ -1151,6 +1214,7 @@ public class MapgenGenerationScreen extends Screen {
             this.tpl = data instanceof GenTemplate t ? t : null;
             this.zone = data instanceof ZoneInfo z ? z : null;
             this.landmark = data instanceof LandmarkInfo l ? l : null;
+            this.socketRule = data instanceof S2COpenMapgenGenerationPacket.SocketRuleInfo sr ? sr : null;
         }
 
         @Override
@@ -1181,6 +1245,14 @@ public class MapgenGenerationScreen extends Screen {
                 case LANDMARK_ADD_ROW -> renderLandmarkAdd(graphics, left, top, width);
                 case MAP_CREATE_ROW -> renderMapCreateRow(graphics, left, top, width);
                 case MAP_ROW -> renderMapRow(graphics, left, top, width);
+                case SOCKET_DUP_ROW -> renderSocketDupRow(graphics, left, top, width);
+                case SOCKET_ADD_ROW -> renderSocketAddRow(graphics, left, top, width);
+                case SOCKET_RULE -> renderSocketRuleRow(graphics, left, top, width);
+                case SOCKET_CLEAR_ROW -> renderSocketClearRow(graphics, left, top, width);
+                case SOCKET_EMPTY_ROW -> graphics.drawString(MapgenGenerationScreen.this.font,
+                        MapgenGenerationScreen.this.font.plainSubstrByWidth(
+                                Component.translatable("gui.frontmine.mapgengen.sockets.empty").getString(), width - 8),
+                        left + 4, top + 9, 0x8090A0, false);
                 default -> {
                 }
             }
@@ -1388,6 +1460,95 @@ public class MapgenGenerationScreen extends Screen {
                     left + 6, top + 6, 0xFFDDAA55, false);
         }
 
+        private void renderSocketDupRow(final GuiGraphics g, final int left, final int top, final int width) {
+            final String key = MapgenGenerationScreen.this.banSameTemplate
+                    ? "gui.frontmine.mapgengen.sockets.duplicate.on"
+                    : "gui.frontmine.mapgengen.sockets.duplicate.off";
+            final int color = MapgenGenerationScreen.this.banSameTemplate ? 0xFF55FF55 : 0xFFA0A0A0;
+            g.drawString(MapgenGenerationScreen.this.font,
+                    MapgenGenerationScreen.this.font.plainSubstrByWidth(
+                            Component.translatable(key).getString(), width - 54),
+                    left + 4, top + 9, color, false);
+            drawRowBtn(g, left + width - 48, top + 8, 44,
+                    MapgenGenerationScreen.this.banSameTemplate ? "ON" : "OFF", color);
+        }
+
+        /**
+         * 13.9f: sockets-tab add row — the draft controls (A/D action, S/→ directed, scope cycle, "+" send)
+         * are drawn right-aligned in the SAME cell order the click handler parses.
+         */
+        private void renderSocketAddRow(final GuiGraphics g, final int left, final int top, final int width) {
+            final boolean deny = MapgenGenerationScreen.this.socketDraftDeny;
+            final boolean directed = MapgenGenerationScreen.this.socketDraftDirected;
+            final int scopeIdx = MapgenGenerationScreen.this.socketDraftScopeIdx;
+            final String scopeText = MapgenGenerationScreen.this.socketScopeDraftText();
+            final int base = left + width - socketAddRowWidth();
+            final Component line = Component.translatable("gui.frontmine.mapgengen.sockets.add",
+                    MapgenGenerationScreen.this.socketDraftSource, MapgenGenerationScreen.this.socketDraftTarget,
+                    deny ? "DENY" : "ALLOW", directed ? "dir" : "sym", scopeText);
+            final int textW = base - left - 8;
+            g.drawString(MapgenGenerationScreen.this.font,
+                    MapgenGenerationScreen.this.font.plainSubstrByWidth(line.getString(), textW),
+                    left + 4, top + 3, deny ? 0xFFFF8888 : 0xFF88FFAA, false);
+            g.drawString(MapgenGenerationScreen.this.font,
+                    MapgenGenerationScreen.this.font.plainSubstrByWidth(
+                            Component.translatable("gui.frontmine.mapgengen.sockets.add_note").getString(), textW),
+                    left + 4, top + 15, 0x90A0B0, false);
+            if (MapgenGenerationScreen.this.canEdit) {
+                final int by = top + 8;
+                int x = base;
+                drawRowBtn(g, x, by, CELL_W, deny ? "D" : "A", deny ? 0xFFFF5555 : 0xFF55FF55);
+                x += CELL_W + CELL_GAP;
+                drawRowBtn(g, x, by, CELL_W, directed ? "\u2192" : "S", directed ? 0xFF55AAFF : 0xFFA0A0A0);
+                x += CELL_W + CELL_GAP;
+                drawRowBtn(g, x, by, SOCKET_SCOPE_W, scopeIdx == 0 ? "MAP" : scopeText, 0xFFDDAA55);
+                x += SOCKET_SCOPE_W + CELL_GAP;
+                drawRowBtn(g, x, by, CELL_W, "+",
+                        MapgenGenerationScreen.this.socketDraftValid() ? 0xFF55FF55 : 0x707070);
+            }
+        }
+
+        private void renderSocketRuleRow(final GuiGraphics g, final int left, final int top, final int width) {
+            final var r = this.socketRule;
+            if (r == null) {
+                return;
+            }
+            final String scope = switch (r.scope()) {
+                case "local" -> "local:" + r.fromZone();
+                case "gate" -> "gate:" + r.fromZone() + "->" + r.toZone();
+                default -> "map";
+            };
+            final String line = r.id() + ": " + r.source() + " -> " + r.target()
+                    + (r.deny() ? " [D]" : " [A]")
+                    + (r.directed() ? " [dir]" : "")
+                    + " [" + scope + "]";
+            g.drawString(MapgenGenerationScreen.this.font,
+                    MapgenGenerationScreen.this.font.plainSubstrByWidth(line, width - 44),
+                    left + 3, top + 9, r.deny() ? 0xFFFF8888 : 0xFF88FFAA, false);
+            if (MapgenGenerationScreen.this.canEdit) {
+                final boolean armed = ("sr:" + r.id()).equals(MapgenGenerationScreen.this.pendingConfirm);
+                final int w = armed ? CONFIRM_W : CELL_W;
+                final int x = left + this.rowWidth - 4 - w;
+                if (armed) {
+                    drawRowBtn(g, x, top + 8, CONFIRM_W,
+                            Component.translatable("gui.frontmine.mapgengen.confirm").getString(), 0xFFFFAA00);
+                } else {
+                    drawRowBtn(g, x, top + 8, CELL_W, "X", 0xFFFF5555);
+                }
+            }
+        }
+
+        private void renderSocketClearRow(final GuiGraphics g, final int left, final int top, final int width) {
+            final boolean armed = "sr:*".equals(MapgenGenerationScreen.this.pendingConfirm);
+            final String key = armed
+                    ? "gui.frontmine.mapgengen.sockets.clear.confirm"
+                    : "gui.frontmine.mapgengen.sockets.clear";
+            g.drawString(MapgenGenerationScreen.this.font,
+                    MapgenGenerationScreen.this.font.plainSubstrByWidth(
+                            Component.translatable(key).getString(), width - 8),
+                    left + 4, top + 9, armed ? 0xFFFFAA00 : 0xFFFF5555, false);
+        }
+
         private void renderLandmark(final GuiGraphics g, final int left, final int top, final int width) {
             final LandmarkInfo l = this.landmark;
             if (l == null) {
@@ -1469,6 +1630,66 @@ public class MapgenGenerationScreen extends Screen {
                 // 13.8: "+" cell at the right edge (full row height hit area).
                 if (mouseX >= this.rowLeft + this.rowWidth - CELL_W - 8) {
                     MapgenGenerationScreen.this.openNewMapEditor();
+                }
+                return true;
+            }
+            if (this.kind == RowKind.SOCKET_DUP_ROW) {
+                final boolean next = !MapgenGenerationScreen.this.banSameTemplate;
+                MapgenNetwork.sendToServer(new com.physmod.mapgen.network.C2SMapgenSocketRulePacket(
+                        com.physmod.mapgen.network.C2SMapgenSocketRulePacket.ACTION_SET_BAN_SAME,
+                        MapgenGenerationScreen.this.mapId, "", "any", "any", false, false, "map", "", "", next));
+                return true;
+            }
+            if (this.kind == RowKind.SOCKET_ADD_ROW) {
+                final int by = this.rowTop + 8;
+                if (mouseY < by || mouseY > by + BTN_H) {
+                    return true;
+                }
+                final int base = this.rowLeft + this.rowWidth - socketAddRowWidth();
+                final int adX = base;
+                final int dirX = base + CELL_W + CELL_GAP;
+                final int scopeX = base + 2 * (CELL_W + CELL_GAP);
+                final int plusX = scopeX + SOCKET_SCOPE_W + CELL_GAP;
+                if (mouseX >= adX && mouseX < adX + CELL_W) {
+                    // A/D: allow <-> deny.
+                    MapgenGenerationScreen.this.socketDraftDeny = !MapgenGenerationScreen.this.socketDraftDeny;
+                } else if (mouseX >= dirX && mouseX < dirX + CELL_W) {
+                    // S/→: symmetric <-> directed.
+                    MapgenGenerationScreen.this.socketDraftDirected = !MapgenGenerationScreen.this.socketDraftDirected;
+                } else if (mouseX >= scopeX && mouseX < scopeX + SOCKET_SCOPE_W) {
+                    MapgenGenerationScreen.this.cycleSocketDraftScope();
+                } else if (mouseX >= plusX && mouseX < plusX + CELL_W) {
+                    MapgenGenerationScreen.this.sendSocketDraftRule();
+                }
+                return true;
+            }
+            if (this.kind == RowKind.SOCKET_RULE && this.socketRule != null) {
+                final String id = this.socketRule.id();
+                final boolean armed = ("sr:" + id).equals(MapgenGenerationScreen.this.pendingConfirm);
+                final int w = armed ? CONFIRM_W : CELL_W;
+                final int rx = this.rowLeft + this.rowWidth - 4 - w;
+                final int by = this.rowTop + 8;
+                if (mouseX >= rx && mouseX <= rx + w && mouseY >= by && mouseY <= by + BTN_H) {
+                    if (armed) {
+                        MapgenGenerationScreen.this.pendingConfirm = null;
+                        MapgenNetwork.sendToServer(new com.physmod.mapgen.network.C2SMapgenSocketRulePacket(
+                                com.physmod.mapgen.network.C2SMapgenSocketRulePacket.ACTION_REMOVE,
+                                MapgenGenerationScreen.this.mapId, id, "any", "any", false, false, "map", "", "", false));
+                    } else {
+                        MapgenGenerationScreen.this.pendingConfirm = "sr:" + id;
+                    }
+                }
+                return true;
+            }
+            if (this.kind == RowKind.SOCKET_CLEAR_ROW) {
+                final boolean armed = "sr:*".equals(MapgenGenerationScreen.this.pendingConfirm);
+                if (armed) {
+                    MapgenGenerationScreen.this.pendingConfirm = null;
+                    MapgenNetwork.sendToServer(new com.physmod.mapgen.network.C2SMapgenSocketRulePacket(
+                            com.physmod.mapgen.network.C2SMapgenSocketRulePacket.ACTION_CLEAR,
+                            MapgenGenerationScreen.this.mapId, "", "any", "any", false, false, "map", "", "", false));
+                } else {
+                    MapgenGenerationScreen.this.pendingConfirm = "sr:*";
                 }
                 return true;
             }
@@ -1600,6 +1821,159 @@ public class MapgenGenerationScreen extends Screen {
         public Component getNarration() {
             return Component.literal(this.key);
         }
+    }
+
+    // ------------------------------------------------------------------
+    // 13.9f: sockets-tab add-row draft (action / directed / scope cycle / send)
+    // ------------------------------------------------------------------
+
+    /** Total width of the sockets add-row draft cells (A/D, S/→, scope, +). */
+    private static int socketAddRowWidth() {
+        return 3 * (CELL_W + CELL_GAP) + SOCKET_SCOPE_W;
+    }
+
+    /** Keeps the scope draft inside the CURRENT map's zones after a snapshot refresh. */
+    private void normalizeSocketDraft() {
+        final int zc = this.zones.size();
+        if (this.socketDraftScopeIdx < 0 || this.socketDraftScopeIdx > 2) {
+            this.socketDraftScopeIdx = 0;
+        }
+        if (zc == 0) {
+            this.socketDraftScopeIdx = 0;
+            this.socketDraftFromIdx = 0;
+            this.socketDraftToIdx = 0;
+            return;
+        }
+        this.socketDraftFromIdx = Math.floorMod(this.socketDraftFromIdx, zc);
+        this.socketDraftToIdx = Math.floorMod(this.socketDraftToIdx, zc);
+        if (this.socketDraftScopeIdx == 1 && this.socketDraftFromIdx >= zc) {
+            this.socketDraftScopeIdx = 0;
+        }
+        if (this.socketDraftScopeIdx == 2) {
+            if (zc < 2) {
+                this.socketDraftScopeIdx = 0;
+            } else if (this.socketDraftFromIdx == this.socketDraftToIdx) {
+                this.socketDraftToIdx = (this.socketDraftFromIdx + 1) % zc;
+            }
+        }
+    }
+
+    /** Current scope draft as the canonical string sent to the server. */
+    private String socketScopeDraftText() {
+        return switch (this.socketDraftScopeIdx) {
+            case 1 -> "local:" + socketDraftZone(this.socketDraftFromIdx);
+            case 2 -> "gate:" + socketDraftZone(this.socketDraftFromIdx) + "->" + socketDraftZone(this.socketDraftToIdx);
+            default -> "map";
+        };
+    }
+
+    /** Zone name for a draft index ("" when the map has no zones). */
+    private String socketDraftZone(final int idx) {
+        final List<String> names = zoneNames();
+        return names.isEmpty() ? "" : names.get(Math.floorMod(idx, names.size()));
+    }
+
+    /**
+     * Cycles the scope draft: MAP -> LOCAL(zone walked over the map zones) -> GATE(from->to, every
+     * distinct zone pair) -> MAP. Indices are kept inside the zone count so a zone removal in a
+     * refresh never points the draft at a missing zone.
+     */
+    private void cycleSocketDraftScope() {
+        final int zc = this.zones.size();
+        if (zc == 0) {
+            this.socketDraftScopeIdx = 0;
+            this.socketDraftFromIdx = 0;
+            this.socketDraftToIdx = 0;
+            return;
+        }
+        if (this.socketDraftScopeIdx == 0) {
+            this.socketDraftScopeIdx = 1;
+            this.socketDraftFromIdx = Math.floorMod(this.socketDraftFromIdx, zc);
+            return;
+        }
+        if (this.socketDraftScopeIdx == 1) {
+            if (zc < 2) {
+                // A GATE needs two distinct zones — stay on LOCAL when only one zone exists.
+                this.socketDraftScopeIdx = 1;
+                this.socketDraftFromIdx = Math.floorMod(this.socketDraftFromIdx, zc);
+                return;
+            }
+            this.socketDraftScopeIdx = 2;
+            this.socketDraftFromIdx = Math.floorMod(this.socketDraftFromIdx, zc);
+            int to = Math.floorMod(this.socketDraftToIdx, zc);
+            if (to == this.socketDraftFromIdx) {
+                to = (this.socketDraftFromIdx + 1) % zc;
+            }
+            this.socketDraftToIdx = to;
+            return;
+        }
+        // GATE: walk every (from, to) pair with from != to, then back to MAP.
+        int from = this.socketDraftFromIdx;
+        int to = this.socketDraftToIdx;
+        do {
+            to++;
+            if (to >= zc) {
+                to = 0;
+                from++;
+                if (from >= zc) {
+                    from = 0;
+                }
+            }
+        } while (from == to && !(from == 0 && to == 0));
+        if (from == 0 && to == 0) {
+            // Full cycle finished -> back to MAP.
+            this.socketDraftScopeIdx = 0;
+            return;
+        }
+        this.socketDraftFromIdx = from;
+        this.socketDraftToIdx = to;
+    }
+
+    /** True when the draft can be sent (scopes with unsatisfied zone requirements render grey). */
+    private boolean socketDraftValid() {
+        if (!this.canEdit) {
+            return false;
+        }
+        final int zc = this.zones.size();
+        if (this.socketDraftScopeIdx == 1) {
+            return zc >= 1;
+        }
+        if (this.socketDraftScopeIdx == 2) {
+            return zc >= 2 && this.socketDraftFromIdx != this.socketDraftToIdx;
+        }
+        return true;
+    }
+
+    /** Sends the current draft as ACTION_UPSERT (server re-validates selectors + scope/zones). */
+    private void sendSocketDraftRule() {
+        if (!socketDraftValid()) {
+            return;
+        }
+        final String scopeKind;
+        final String fromZone;
+        final String toZone;
+        switch (this.socketDraftScopeIdx) {
+            case 1 -> {
+                scopeKind = "local";
+                fromZone = socketDraftZone(this.socketDraftFromIdx);
+                toZone = "";
+            }
+            case 2 -> {
+                scopeKind = "gate";
+                fromZone = socketDraftZone(this.socketDraftFromIdx);
+                toZone = socketDraftZone(this.socketDraftToIdx);
+            }
+            default -> {
+                scopeKind = "map";
+                fromZone = "";
+                toZone = "";
+            }
+        }
+        this.pendingConfirm = null;
+        MapgenNetwork.sendToServer(new com.physmod.mapgen.network.C2SMapgenSocketRulePacket(
+                com.physmod.mapgen.network.C2SMapgenSocketRulePacket.ACTION_UPSERT,
+                this.mapId, "", this.socketDraftSource, this.socketDraftTarget,
+                this.socketDraftDeny, this.socketDraftDirected, scopeKind, fromZone, toZone, false));
     }
 
     // ------------------------------------------------------------------

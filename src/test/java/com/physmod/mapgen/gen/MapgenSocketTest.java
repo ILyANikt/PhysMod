@@ -38,6 +38,8 @@ public final class MapgenSocketTest {
         testEngineDirectedCanonicalOrderEqualTemplates();
         testScopeAndActionValidationHardening();
         testProjectZoneRemovalCascadeAndOmitDefaults();
+        testWireRoundTripsAndRejects();
+        testSelectorWireLengthBound();
 
         System.out.println("MapgenSocketTest: " + passed + " passed, " + failed + " failed");
         if (failed > 0) {
@@ -393,5 +395,136 @@ public final class MapgenSocketTest {
         // Zone removal cascades LOCAL & GATE rules
         check(loaded.removeZone("zone_a", -1), "removeZone zone_a");
         checkEq(0, loaded.socketRules().size(), "LOCAL(zone_a) and GATE(zone_a->zone_b) removed on zone removal");
+    }
+
+    private static void testWireRoundTripsAndRejects() {
+        // 1. Connector.toBuf/fromBuf round-trip with tag (and empty tag)
+        final StructureAnchorBlockEntity.Connector c = new StructureAnchorBlockEntity.Connector();
+        c.relOffsetX = 1.5;
+        c.relOffsetY = 2.0;
+        c.relOffsetZ = -3.25;
+        c.direction = Direction.SOUTH.ordinal();
+        c.connectorType = "room_door";
+        c.zoneGroup = "core";
+        c.joint = StructureAnchorBlockEntity.JOINT_ALIGNED;
+        c.targetRef = "boss";
+        c.tag = "vent_a";
+        final net.minecraft.network.FriendlyByteBuf buf =
+                new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+        c.toBuf(buf);
+        final StructureAnchorBlockEntity.Connector cOut = StructureAnchorBlockEntity.Connector.fromBuf(buf);
+        checkEq("vent_a", cOut.tag, "Connector wire tag round-trip");
+        checkEq("boss", cOut.targetRef, "Connector wire targetRef preserved");
+
+        final StructureAnchorBlockEntity.Connector cEmpty = new StructureAnchorBlockEntity.Connector();
+        cEmpty.tag = "";
+        buf.clear();
+        cEmpty.toBuf(buf);
+        final StructureAnchorBlockEntity.Connector cEmptyOut = StructureAnchorBlockEntity.Connector.fromBuf(buf);
+        checkEq("", cEmptyOut.tag, "Connector wire empty tag round-trip");
+
+        // 2. S2COpenMapgenLibraryPacket socketTags round-trip
+        final var libEntry = new com.physmod.mapgen.network.S2COpenMapgenLibraryPacket.LibraryEntry(
+                "tpl_a", "core", "room", 5, 4, 5, 20, 2, 1, 0, 0, 1.0, 0, "", "", List.of("a", "b"));
+        final var libPkt = new com.physmod.mapgen.network.S2COpenMapgenLibraryPacket(
+                List.of(libEntry), "default", List.of("default"));
+        buf.clear();
+        com.physmod.mapgen.network.S2COpenMapgenLibraryPacket.encode(libPkt, buf);
+        final var libOut = com.physmod.mapgen.network.S2COpenMapgenLibraryPacket.decode(buf);
+        checkEq(List.of("a", "b"), libOut.entries().get(0).socketTags(), "LibraryEntry socketTags round-trip");
+
+        // 3. C2SMapgenSocketRulePacket round-trip & reject bad action/scope
+        final var c2s = new com.physmod.mapgen.network.C2SMapgenSocketRulePacket(
+                com.physmod.mapgen.network.C2SMapgenSocketRulePacket.ACTION_UPSERT,
+                "default", "r1", "tag:a", "except:b,c", true, true, "gate", "zone_a", "zone_b", true);
+        buf.clear();
+        com.physmod.mapgen.network.C2SMapgenSocketRulePacket.encode(c2s, buf);
+        final var c2sOut = com.physmod.mapgen.network.C2SMapgenSocketRulePacket.decode(buf);
+        checkEq(c2s, c2sOut, "C2SMapgenSocketRulePacket round-trip");
+
+        boolean badActionRejected = false;
+        buf.clear();
+        buf.writeByte(99);
+        try {
+            com.physmod.mapgen.network.C2SMapgenSocketRulePacket.decode(buf);
+        } catch (final io.netty.handler.codec.DecoderException e) {
+            badActionRejected = true;
+        }
+        check(badActionRejected, "C2SMapgenSocketRulePacket rejects invalid action");
+
+        // 4. S2COpenMapgenGenerationPacket socketRules + banSameTemplate round-trip & wireBound
+        // (continued below in testSelectorWireLengthBound)
+        final List<com.physmod.mapgen.network.S2COpenMapgenGenerationPacket.SocketRuleInfo> manyRules =
+                new java.util.ArrayList<>();
+        for (int i = 0; i < com.physmod.mapgen.network.S2COpenMapgenGenerationPacket.MAX_SOCKET_RULES + 5; i++) {
+            manyRules.add(new com.physmod.mapgen.network.S2COpenMapgenGenerationPacket.SocketRuleInfo(
+                    "r" + i, "any", "any", false, false, "map", "", ""));
+        }
+        final var genPkt = new com.physmod.mapgen.network.S2COpenMapgenGenerationPacket(
+                List.of(), List.of("default"), "default", "default",
+                new com.physmod.mapgen.network.S2COpenMapgenGenerationPacket.BudgetInfo(64, 200000, 256, 4, false),
+                List.of(), List.of(), List.of(), List.of(), List.of(), null, 256, 0, List.of(),
+                "default", false, List.of(), List.of(), List.of(), manyRules, true);
+        buf.clear();
+        com.physmod.mapgen.network.S2COpenMapgenGenerationPacket.encode(genPkt, buf);
+        final var genOut = com.physmod.mapgen.network.S2COpenMapgenGenerationPacket.decode(buf);
+        checkEq(com.physmod.mapgen.network.S2COpenMapgenGenerationPacket.MAX_SOCKET_RULES,
+                genOut.socketRules().size(), "S2COpenMapgenGenerationPacket wireBound caps socketRules at 128");
+        check(genOut.banSameTemplate(), "S2COpenMapgenGenerationPacket banSameTemplate round-trip");
+    }
+
+    /**
+     * 13.9f audit MEDIUM: {@code SocketTagSelector.isValid()} (and therefore {@code fromTag}) must reject
+     * any selector whose canonical {@code format()} exceeds {@code MAX_TEXT_LEN}, because the packet
+     * encoders call {@code writeUtf(..., MAX_TEXT_LEN)} which throws above the bound.
+     */
+    private static void testSelectorWireLengthBound() {
+        // 16 distinct 32-char tags -> format is ~534 chars, well past MAX_TEXT_LEN (256).
+        final List<String> longTags = new java.util.ArrayList<>();
+        for (int i = 0; i < SocketTagSelector.MAX_TAG_EXCEPT; i++) {
+            longTags.add("t" + i + "_" + "x".repeat(30));
+        }
+        final SocketTagSelector overflow = new SocketTagSelector(SocketTagSelector.Kind.EXCEPT, "", longTags);
+        check(overflow.format().length() > SocketTagSelector.MAX_TEXT_LEN,
+                "precondition: 16 long excluded tags format past MAX_TEXT_LEN");
+        check(overflow.except() != null && overflow.except().size() == SocketTagSelector.MAX_TAG_EXCEPT,
+                "precondition: all 16 distinct tags survive normalization");
+        check(!overflow.isValid(), "selector with format() longer than MAX_TEXT_LEN is invalid");
+        check(SocketTagSelector.fromTag(overflow.toTag()) == null, "fromTag rejects an over-long selector");
+
+        // Largest VALID selector (16 short tags) stays inside the writeUtf bound and round-trips on the wire.
+        final List<String> shortTags = new java.util.ArrayList<>();
+        for (int i = 0; i < SocketTagSelector.MAX_TAG_EXCEPT; i++) {
+            shortTags.add("t" + i);
+        }
+        final SocketTagSelector ok = new SocketTagSelector(SocketTagSelector.Kind.EXCEPT, "", shortTags);
+        check(ok.isValid(), "16 short excluded tags stay valid");
+        check(ok.format().length() <= SocketTagSelector.MAX_TEXT_LEN, "valid except format fits writeUtf bound");
+        checkEq(ok.format(), SocketTagSelector.fromTag(ok.toTag()).format(), "valid except NBT round-trip");
+
+        // Actual wire write must not throw for the largest valid selector.
+        boolean wireOk = true;
+        try {
+            final net.minecraft.network.FriendlyByteBuf b = new net.minecraft.network.FriendlyByteBuf(
+                    io.netty.buffer.Unpooled.buffer());
+            b.writeUtf(ok.format(), SocketTagSelector.MAX_TEXT_LEN);
+            checkEq(ok.format(), b.readUtf(SocketTagSelector.MAX_TEXT_LEN), "largest valid selector wire round-trip");
+        } catch (final RuntimeException e) {
+            wireOk = false;
+        }
+        check(wireOk, "writeUtf(MAX_TEXT_LEN) accepts the largest valid selector");
+
+        // Max single tag form.
+        final String maxTag = "t".repeat(TemplateConnector.MAX_SOCKET_TAG_LEN);
+        final SocketTagSelector tagMax = SocketTagSelector.tagOf(maxTag);
+        check(tagMax.isValid(), "max-length single tag valid");
+        check(tagMax.format().length() <= SocketTagSelector.MAX_TEXT_LEN, "max tag format fits bound");
+
+        // An over-long raw tag is cleaned/truncated by the canonical ctor -> stays valid and bounded.
+        final SocketTagSelector rawLong = SocketTagSelector.tagOf("a".repeat(SocketTagSelector.MAX_TEXT_LEN + 64));
+        checkEq(TemplateConnector.MAX_SOCKET_TAG_LEN, rawLong.tag().length(),
+                "raw over-long tag truncated at construction");
+        check(rawLong.isValid() && rawLong.format().length() <= SocketTagSelector.MAX_TEXT_LEN,
+                "truncated tag selector stays valid and bounded");
     }
 }

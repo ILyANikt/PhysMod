@@ -210,12 +210,14 @@ public class AnchorConnectorGizmoScreen extends Screen implements WorldGizmo.Tar
         final Connector c = this.draft;
         final Direction dir = Direction.from3DDataValue(Mth.clamp(c.direction, 0, 5));
         final String joint = c.joint == StructureAnchorBlockEntity.JOINT_ALIGNED ? "ALIGNED" : "ROLLABLE";
-        final String telemetry = String.format(Locale.ROOT, "#%d %s [%s] %s -> %s | XYZ (%.2f, %.2f, %.2f) | %s | tpl=%s",
+        final String tagPart = c.tag == null || c.tag.isEmpty() ? "" : " | tag=" + c.tag;
+        final String telemetry = String.format(Locale.ROOT, "#%d %s [%s] %s -> %s%s | XYZ (%.2f, %.2f, %.2f) | %s | tpl=%s",
                 this.index,
                 c.connectorType.isEmpty() ? Connector.DEFAULT_TYPE : c.connectorType,
                 c.zoneGroup.isEmpty() ? "-" : c.zoneGroup,
                 joint,
                 c.targetRef == null || c.targetRef.isEmpty() ? "-" : c.targetRef,
+                tagPart,
                 c.relOffsetX, c.relOffsetY, c.relOffsetZ,
                 dir.getName().toUpperCase(Locale.ROOT),
                 this.templateRole.serialName());

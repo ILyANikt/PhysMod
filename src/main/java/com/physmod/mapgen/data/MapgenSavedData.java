@@ -526,6 +526,47 @@ public final class MapgenSavedData extends SavedData {
         return true;
     }
 
+    // 13.9: socket rules & banSameTemplate delegates (always mark dirty on mutation).
+
+    public boolean addSocketRule(final String mapId, final com.physmod.mapgen.model.SocketRule rule) {
+        final MapProject p = project(mapId);
+        if (p == null || !p.addSocketRule(rule)) {
+            return false;
+        }
+        setDirty();
+        return true;
+    }
+
+    public boolean removeSocketRule(final String mapId, final String ruleId) {
+        final MapProject p = project(mapId);
+        if (p == null || !p.removeSocketRule(ruleId)) {
+            return false;
+        }
+        setDirty();
+        return true;
+    }
+
+    public int clearSocketRules(final String mapId) {
+        final MapProject p = project(mapId);
+        if (p == null) {
+            return 0;
+        }
+        final int removed = p.clearSocketRules();
+        if (removed > 0) {
+            setDirty();
+        }
+        return removed;
+    }
+
+    public boolean setBanSameTemplate(final String mapId, final boolean ban) {
+        final MapProject p = project(mapId);
+        if (p == null || !p.setBanSameTemplate(ban)) {
+            return false;
+        }
+        setDirty();
+        return true;
+    }
+
     /** Whitelists a template for a zone ({@code *} clears the whitelist = allow all). */
     public boolean allowZoneTemplate(final String mapId, final String zone, final String templateId) {
         final MapProject p = project(mapId);

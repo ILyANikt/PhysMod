@@ -26,8 +26,17 @@ public record S2COpenMapgenLibraryPacket(List<LibraryEntry> entries, String acti
             String id, String zone, String role,
             int sizeX, int sizeY, int sizeZ,
             int blockCount, int connectorCount, int boundsCount, int entityCount, int subsystemCount,
-            double weight, int quota, String landmarkName, String variantGroup
+            double weight, int quota, String landmarkName, String variantGroup,
+            List<String> socketTags
     ) {
+        public LibraryEntry(String id, String zone, String role,
+                            int sizeX, int sizeY, int sizeZ,
+                            int blockCount, int connectorCount, int boundsCount, int entityCount, int subsystemCount,
+                            double weight, int quota, String landmarkName, String variantGroup) {
+            this(id, zone, role, sizeX, sizeY, sizeZ,
+                    blockCount, connectorCount, boundsCount, entityCount, subsystemCount,
+                    weight, quota, landmarkName, variantGroup, List.of());
+        }
     }
 
     /** Builds the snapshot from the live server library index + map context (server thread). */
@@ -38,7 +47,8 @@ public record S2COpenMapgenLibraryPacket(List<LibraryEntry> entries, String acti
             entries.add(new LibraryEntry(e.id, e.zone, e.role.serialName(),
                     e.sizeX, e.sizeY, e.sizeZ,
                     e.blockCount, e.connectorCount, e.boundsCount, e.entityCount, e.subsystemCount,
-                    e.weight, e.quota, e.landmarkName, e.variantGroup));
+                    e.weight, e.quota, e.landmarkName, e.variantGroup,
+                    e.socketTags == null ? List.of() : List.copyOf(e.socketTags)));
         }
         return new S2COpenMapgenLibraryPacket(entries, data.activeMapId(), new ArrayList<>(data.mapIds()));
     }
@@ -61,6 +71,13 @@ public record S2COpenMapgenLibraryPacket(List<LibraryEntry> entries, String acti
             buf.writeVarInt(e.quota);
             buf.writeUtf(e.landmarkName, MapTemplate.MAX_ID_LEN);
             buf.writeUtf(e.variantGroup == null ? "" : e.variantGroup, MapTemplate.MAX_ID_LEN);
+            final List<String> tags = e.socketTags == null ? List.of() : e.socketTags;
+            final int tagCount = Math.min(tags.size(), MapTemplate.MAX_CONNECTORS);
+            buf.writeVarInt(tagCount);
+            for (int t = 0; t < tagCount; t++) {
+                buf.writeUtf(tags.get(t) == null ? "" : tags.get(t),
+                        com.physmod.mapgen.model.TemplateConnector.MAX_SOCKET_TAG_LEN);
+            }
         }
         buf.writeUtf(msg.activeMapId == null ? "" : msg.activeMapId, MapTemplate.MAX_ID_LEN);
         buf.writeVarInt(msg.mapIds.size());
@@ -91,9 +108,21 @@ public record S2COpenMapgenLibraryPacket(List<LibraryEntry> entries, String acti
             final int quota = buf.readVarInt();
             final String landmarkName = buf.readUtf(MapTemplate.MAX_ID_LEN);
             final String variantGroup = buf.readUtf(MapTemplate.MAX_ID_LEN);
+            final int tagCount = buf.readVarInt();
+            if (tagCount < 0 || tagCount > MapTemplate.MAX_CONNECTORS) {
+                throw new DecoderException("Mapgen library socketTag count out of range: " + tagCount);
+            }
+            final List<String> socketTags = new ArrayList<>(tagCount);
+            for (int t = 0; t < tagCount; t++) {
+                final String tag = com.physmod.mapgen.model.TemplateConnector.cleanTag(
+                        buf.readUtf(com.physmod.mapgen.model.TemplateConnector.MAX_SOCKET_TAG_LEN));
+                if (!tag.isEmpty()) {
+                    socketTags.add(tag);
+                }
+            }
             entries.add(new LibraryEntry(id, zone, role, sizeX, sizeY, sizeZ,
                     blockCount, connectorCount, boundsCount, entityCount, subsystemCount,
-                    weight, quota, landmarkName, variantGroup));
+                    weight, quota, landmarkName, variantGroup, List.copyOf(socketTags)));
         }
         final String activeMapId = buf.readUtf(MapTemplate.MAX_ID_LEN);
         final int mapCount = buf.readVarInt();

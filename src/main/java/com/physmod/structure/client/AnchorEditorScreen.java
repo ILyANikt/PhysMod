@@ -138,6 +138,7 @@ public class AnchorEditorScreen extends Screen {
     private Button zoneCycleBtn;
     @Nullable
     private EditBox targetBox;
+    private EditBox tagBox;
     @Nullable
     private Button gizmoBtn;
     @Nullable
@@ -317,7 +318,9 @@ public class AnchorEditorScreen extends Screen {
                 .bounds(left + 190, y, 18, 16).build();
         this.zoneCycleBtn.setTooltip(Tooltip.create(Component.translatable("gui.frontmine.anchor.connector.zone_cycle.tooltip")));
         this.addRenderableWidget(this.zoneCycleBtn);
-        this.targetBox = makeEditBox(left + 212, y, Math.max(60, this.panelW - 220), "", StructureAnchorBlockEntity.MAX_NAME_LEN,
+        final int targetW = Math.max(40, (this.panelW - 224) / 2);
+        final int tagW = Math.max(40, this.panelW - 224 - targetW);
+        this.targetBox = makeEditBox(left + 212, y, targetW, "", StructureAnchorBlockEntity.MAX_NAME_LEN,
                 "gui.frontmine.anchor.connector.target_hint", s -> {
                     final Connector c = selected();
                     if (c != null) {
@@ -325,9 +328,19 @@ public class AnchorEditorScreen extends Screen {
                         rebuildConnectorList();
                     }
                 });
+        this.tagBox = makeEditBox(left + 216 + targetW, y, tagW, "", Connector.MAX_SOCKET_TAG_LEN,
+                "gui.frontmine.anchor.connector.tag_hint", s -> {
+                    final Connector c = selected();
+                    if (c != null) {
+                        c.tag = com.physmod.mapgen.model.TemplateConnector.cleanTag(s);
+                        rebuildConnectorList();
+                    }
+                });
+        this.tagBox.setTooltip(Tooltip.create(Component.translatable("gui.frontmine.anchor.connector.tag_tooltip")));
         this.addRenderableWidget(this.typeBox);
         this.addRenderableWidget(this.zoneBox);
         this.addRenderableWidget(this.targetBox);
+        this.addRenderableWidget(this.tagBox);
         y += 20;
         this.infoY = y;
         this.detailSectionBottom = y + 12;
@@ -924,6 +937,7 @@ public class AnchorEditorScreen extends Screen {
             setBox(this.typeBox, c == null ? "" : c.connectorType);
             setBox(this.zoneBox, c == null ? "" : c.zoneGroup);
             setBox(this.targetBox, c == null || c.targetRef == null ? "" : c.targetRef);
+            setBox(this.tagBox, c == null || c.tag == null ? "" : c.tag);
             refreshAnchorZoneBox();
         } finally {
             this.refreshingDetail = false;
@@ -964,8 +978,9 @@ public class AnchorEditorScreen extends Screen {
         // auto-derived — show those truthfully instead of a bare "?" placeholder.
         final String type = c.connectorType.isEmpty() ? Connector.DEFAULT_TYPE : c.connectorType;
         final String zone = c.zoneGroup.isEmpty() ? "-" : c.zoneGroup;
+        final String tagPart = c.tag == null || c.tag.isEmpty() ? "" : " #" + c.tag;
         return "#" + index + " " + dir.getName().toUpperCase(Locale.ROOT)
-                + " " + type + " [" + zone + "] " + joint + " → " + target;
+                + " " + type + " [" + zone + "]" + tagPart + " " + joint + " → " + target;
     }
 
     // ------------------------------------------------------------------

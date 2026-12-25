@@ -156,6 +156,13 @@ public record SocketTagSelector(Kind kind, String tag, @Nullable List<String> ex
     }
 
     public boolean isValid() {
+        // 13.9f audit MEDIUM: the wire bound is MAX_TEXT_LEN (256) and writeUtf throws above it, so
+        // the canonical formatted string must never exceed it. With the per-tag cap of 32 and at most
+        // MAX_TAG_EXCEPT (16) excluded tags this holds mathematically; the guard below keeps the
+        // invariant local in case the caps ever change.
+        if (this.format().length() > MAX_TEXT_LEN) {
+            return false;
+        }
         return switch (this.kind) {
             case ANY -> true;
             case TAG -> !this.tag.isEmpty() && this.tag.length() <= TemplateConnector.MAX_SOCKET_TAG_LEN;
@@ -231,6 +238,8 @@ public record SocketTagSelector(Kind kind, String tag, @Nullable List<String> ex
             }
             default -> null;
         };
-        return sel != null && sel.isValid() ? sel : null;
+        // 13.9f audit MEDIUM: reject anything whose wire form would overflow the 256-char writeUtf bound
+        // (isValid() already checks format() length; this keeps the guard explicit on the NBT path too).
+        return sel != null && sel.isValid() && sel.format().length() <= MAX_TEXT_LEN ? sel : null;
     }
 }
