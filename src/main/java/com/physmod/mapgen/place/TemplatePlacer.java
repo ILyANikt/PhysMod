@@ -157,6 +157,32 @@ public final class TemplatePlacer {
     }
 
     /**
+     * Drops 0 items: clears a {@link Clearable}/{@code Container} BlockEntity (chests, barrels, shulker
+     * boxes, furnaces, hoppers, dispensers/droppers, brewing stands, modded containers) and removes it
+     * from the chunk BEFORE the caller replaces the block, so the old block's {@code onRemove} (which in
+     * vanilla looks up the BE via {@code level.getBlockEntity(pos)} and calls
+     * {@code Containers.dropContents}) finds no container and spawns no item entities.
+     *
+     * <p>Non-Clearable BEs are deliberately left in place: {@code StructureAnchorBlock.onRemove} needs
+     * the live {@code StructureAnchorBlockEntity} to run {@code onAnchorRemoved} (unbind loot/lights),
+     * and the native elevator controller's {@code onRemove} likewise reads its own BE; both then behave
+     * exactly as before. Server-thread only.
+     */
+    public static void clearContainerNoDrops(final ServerLevel level, final BlockPos pos) {
+        final net.minecraft.world.level.block.entity.BlockEntity be = level.getBlockEntity(pos);
+        if (be instanceof net.minecraft.world.Clearable) {
+            net.minecraft.world.Clearable.tryClear(be);
+            level.removeBlockEntity(pos);
+        }
+    }
+
+    /** Drop-free replacement with air (mapgen clear paths): {@link #clearContainerNoDrops} + setBlock. */
+    public static void clearBlockNoDrops(final ServerLevel level, final BlockPos pos) {
+        clearContainerNoDrops(level, pos);
+        level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+    }
+
+    /**
      * Queues a tick-spread clear of previously-placed nodes of {@code mapId} (landmarks are protected).
      * Only the exact positions each node generated are removed — terrain preserved via
      * {@code structure_void} and player builds outside the placed footprint are left intact. The
@@ -1073,8 +1099,13 @@ public final class TemplatePlacer {
                     if (!protectedByLandmark(p)) {
                         final BlockState cur = this.level.getBlockState(p);
                         if (!cur.isAir()) {
-                            // setBlock air fires anchor onRemove -> cleans bound loot/lights automatically.
-                            this.level.setBlock(p, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+                            // Drop-free removal: container/Clearable contents are wiped and the BE is
+                            // pre-removed before setBlock, so the old block's onRemove finds no container
+                            // (vanilla chest/barrel/furnace/hopper/dispenser onRemove calls
+                            // Containers.dropContents there and would spray item entities). The anchor BE
+                            // is NOT Clearable, so StructureAnchorBlock.onRemove still runs onAnchorRemoved
+                            // (cleans bound loot/lights).
+                            clearBlockNoDrops(this.level, p);
                             this.cleared++;
                         }
                     }
@@ -1106,7 +1137,7 @@ public final class TemplatePlacer {
                 if (!protectedByLandmark(p)) {
                     final BlockState cur = this.level.getBlockState(p);
                     if (!cur.isAir()) {
-                        this.level.setBlock(p, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+                        clearBlockNoDrops(this.level, p);
                         this.cleared++;
                     }
                     this.clearedSeals.add(p);
@@ -1319,6 +1350,7 @@ public final class TemplatePlacer {
                 }
                 final BlockState cur = this.level.getBlockState(p);
                 if (cur.isAir() || cur.canBeReplaced()) {
+                    TemplatePlacer.clearContainerNoDrops(this.level, p);
                     this.level.setBlock(p, Blocks.STONE_BRICKS.defaultBlockState(), Block.UPDATE_ALL);
                     this.placedSeals.add(p.immutable());
                 }

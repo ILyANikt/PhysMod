@@ -590,7 +590,7 @@ public final class CreateTransferHook implements SubsystemTransferHook {
                         disassemble(be);
                     }
                     if (!this.level.getBlockState(p).isAir()) {
-                        this.level.setBlock(p, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+                        TemplatePlacer.clearBlockNoDrops(this.level, p);
                         remaining--;
                     }
                     // M-3 (v0.1.55): stop tracking bind-placed fixtures that were actually cleared.

@@ -338,7 +338,7 @@ public final class CreateElevatorAssembler {
                         CreateTransferHook.disassemble(be);
                     }
                     if (!this.level.getBlockState(p).isAir()) {
-                        this.level.setBlock(p, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+                        TemplatePlacer.clearBlockNoDrops(this.level, p);
                         remaining--;
                     }
                     // M-3: the bind-placed fixture at this position is gone — stop tracking it.

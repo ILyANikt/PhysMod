@@ -1097,6 +1097,18 @@ public final class MapPlanner {
         @Nullable
         int[] findPlacement(final PlacedNode nodeA, final MapTemplate tplA, final TemplateConnector a,
                             final Direction worldDirA, final Vec3 meet, final MapTemplate chosen) {
+            return findPlacement(nodeA, tplA, a, worldDirA, meet, chosen, false);
+        }
+
+        /**
+         * 13.9b: terminator-aware placement. When {@code isTerminator} is true the global maxBlocks
+         * budget is skipped (matching {@link #addNode(..., boolean)}), so dead-end sealing still
+         * works when the room/block budget is already exhausted.
+         */
+        @Nullable
+        int[] findPlacement(final PlacedNode nodeA, final MapTemplate tplA, final TemplateConnector a,
+                            final Direction worldDirA, final Vec3 meet, final MapTemplate chosen,
+                            final boolean isTerminator) {
             final boolean verticalLock = ConnectorMatcher.isVerticalType(a.type());
             final boolean aligned = a.isAligned();
             final List<Integer> connOrder = new ArrayList<>();
@@ -1164,7 +1176,7 @@ public final class MapPlanner {
                             worldBounds.add(box.move(origin));
                         }
                         final AABB hull = hullOf(worldBounds, origin);
-                        if (this.plan.totalBlocks + chosen.blockCount() > this.budgets.maxBlocks) {
+                        if (!isTerminator && this.plan.totalBlocks + chosen.blockCount() > this.budgets.maxBlocks) {
                             this.stats.budget++;
                             continue;
                         }
@@ -1694,7 +1706,7 @@ public final class MapPlanner {
 
         // --- dead-end capping ---
 
-        private static final int MAX_PRUNE_PASSES = 32;
+        private static final int MAX_PRUNE_PASSES = 128;
 
         void capDeadEnds() {
             if (!this.banDeadEnds) {
@@ -1842,7 +1854,8 @@ public final class MapPlanner {
                 if (cand == null || cand.connectors().size() != 1) {
                     continue;
                 }
-                if (cand.role() != TemplateRole.DEAD_END && !cand.role().isGrowable()) {
+                // 1-socket terminators: any role except LANDMARK (DEAD_END, GATE, UNKNOWN, growable rooms).
+                if (cand.role() == TemplateRole.LANDMARK) {
                     continue;
                 }
                 final int quota = cand.quota();
@@ -1855,12 +1868,14 @@ public final class MapPlanner {
                 if (quotaSpent(cand, dockZone)) {
                     continue;
                 }
+                final TemplateConnector candConn = cand.connectors().get(0);
+                final String candZone = candConn.zone().isEmpty() ? cand.zoneGroup() : candConn.zone();
                 if (!SocketRuleEngine.compatibleConservative(this.socketRules, this.banSameTemplate,
-                        node.templateId, cand.id(), a, cand.connectors().get(0),
-                        node.zone, dockZone, connIdx, 0)) {
+                        node.templateId, cand.id(), a, candConn,
+                        node.zone, candZone, connIdx, 0)) {
                     continue;
                 }
-                final int[] placement = findPlacement(node, tplA, a, worldDirA, meet, cand);
+                final int[] placement = findPlacement(node, tplA, a, worldDirA, meet, cand, true);
                 if (placement == null) {
                     continue;
                 }

@@ -341,6 +341,7 @@ public final class VsShipOps {
             try {
                 final BlockState state = NbtUtils.readBlockState(
                         this.level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.BLOCK), b.state);
+                TemplatePlacer.clearContainerNoDrops(this.level, wp);
                 this.level.setBlock(wp, state, net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
                 if (b.be != null && state.hasBlockEntity()) {
                     final BlockEntity be = this.level.getBlockEntity(wp);
@@ -511,8 +512,8 @@ public final class VsShipOps {
             if (i >= this.targets.size()) {
                 final BlockPos p = this.staticTargets.get(i - this.targets.size());
                 if (!this.level.getBlockState(p).isAir()) {
-                    this.level.setBlock(p, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(),
-                            net.minecraft.world.level.block.Block.UPDATE_ALL);
+                    // Drop-free: a re-placed ship's left-static blocks may include containers (chests etc.).
+                    TemplatePlacer.clearBlockNoDrops(this.level, p);
                 }
                 final Set<BlockPos> statics = VsShipRegistry.staticBlocks(key(this.level, this.mapId));
                 if (statics != null) {

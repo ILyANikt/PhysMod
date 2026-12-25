@@ -11,6 +11,8 @@ import com.physmod.mapgen.model.TemplateRole;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.phys.AABB;
@@ -46,6 +48,7 @@ public final class MapgenSeamRegressionTest {
         s4DockOriginNoParentOverlap();
         s5AllRotMirrorAlignment();
         s6BanDeadEndsLeafPruningConverges();
+        s7MaxBlocksExhaustedTerminatorCloses();
         System.out.println("MapgenSeamRegressionTest: " + checks + " checks, " + failures + " failures");
         if (failures > 0) {
             System.out.println("RESULT: FAIL");
@@ -191,6 +194,55 @@ public final class MapgenSeamRegressionTest {
                 List.of(), List.of(), null, null, null, Boolean.TRUE);
         check(plan.connected, "s6 banDeadEnds=true with 1-socket terminator should converge (msg=" + plan.validationMessage + ")");
         check(plan.caps.isEmpty(), "s6 banDeadEnds=true must leave caps empty");
+    }
+
+    /**
+     * S7: maxBlocks is fully exhausted by grow() (landmark + one grown hall reach the cap), the
+     * landmark keeps an open socket that cannot be pruned (landmarks are never pruned), and the only
+     * 1-socket closer is a GATE template (not growable, not DEAD_END). With banDeadEnds=true the
+     * terminator placement must bypass the maxBlocks budget and close every socket.
+     */
+    private static void s7MaxBlocksExhaustedTerminatorCloses() throws Exception {
+        final MapTemplate landmark = makeTemplate("lm", TemplateRole.LANDMARK, "z",
+                new Vec3i(13, 4, 5),
+                List.of(new TemplateConnector(0, 1, 2, Direction.WEST, "room_door", "z", 0, null),
+                        new TemplateConnector(12, 1, 2, Direction.EAST, "room_door", "z", 0, null)));
+        final MapTemplate hall = makeTemplate("hall", TemplateRole.ROOM, "z",
+                new Vec3i(5, 4, 5),
+                List.of(new TemplateConnector(0, 1, 2, Direction.WEST, "room_door", "z", 0, null)));
+        final MapTemplate gate = makeTemplate("gate", TemplateRole.GATE, "z",
+                new Vec3i(2, 4, 5),
+                List.of(new TemplateConnector(0, 1, 2, Direction.WEST, "room_door", "z", 0, null)));
+        setBlockCount(landmark, 10);
+        setBlockCount(hall, 10);
+        setBlockCount(gate, 2);
+        final TemplateLibrary lib = mockLibrary(List.of(landmark, hall, gate));
+        final LandmarkRecord lmRec = new LandmarkRecord("lm", "lm", new BlockPos(0, 64, 0), Rotation.NONE, Mirror.NONE, "z");
+        final MapgenBudgets budgets = new MapgenBudgets();
+        budgets.maxRooms = 4;
+        budgets.maxBlocks = 20; // 10 (landmark) + 10 (one hall) => exhausted after grow()
+        budgets.loopEdges = 0;
+        budgets.maxRadius = 128;
+        final MapPlan plan = MapPlanner.planCore(lib, List.of(lmRec), budgets, 7L,
+                List.of(), List.of(), null, null, null, Boolean.TRUE);
+        check(plan.connected, "s7 banDeadEnds=true must close sockets even with maxBlocks exhausted (msg="
+                + plan.validationMessage + ", nodes=" + plan.nodes.size() + ")");
+        check(plan.caps.isEmpty(), "s7 exhausted-budget terminator plan must emit no ordinary caps");
+        check(plan.nodes.size() == 3, "s7 expected landmark + hall + GATE terminator, got " + plan.nodes.size());
+    }
+
+    /** Sets the structure NBT block list so {@link MapTemplate#blockCount()} returns {@code n}. */
+    private static void setBlockCount(final MapTemplate t, final int n) {
+        final CompoundTag tag = new CompoundTag();
+        final ListTag palette = new ListTag();
+        palette.add(new CompoundTag());
+        final ListTag blocks = new ListTag();
+        for (int i = 0; i < n; i++) {
+            blocks.add(new CompoundTag());
+        }
+        tag.put("palette", palette);
+        tag.put("blocks", blocks);
+        t.structureTag(tag);
     }
 
     private static MapTemplate makeTemplate(final String id, final TemplateRole role, final String zone,
