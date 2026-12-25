@@ -27,14 +27,24 @@ import org.jetbrains.annotations.Nullable;
 public record TemplateConnector(
         double relX, double relY, double relZ,
         Direction direction, String type, String zone,
-        int joint, @Nullable String targetRef
+        int joint, @Nullable String targetRef,
+        String tag
 ) {
     public static final int JOINT_ROLLABLE = 0;
     public static final int JOINT_ALIGNED = 1;
     public static final int MAX_NAME_LEN = 64;
+    /** Maximum length of the optional socket tag (mapgen 13.9). */
+    public static final int MAX_SOCKET_TAG_LEN = 32;
     public static final double MAX_OFFSET = 1024.0d;
     /** Empty connector types never match in {@code ConnectorMatcher} — default to the basic door type. */
     public static final String DEFAULT_TYPE = "room_door";
+
+    /** Legacy 8-argument constructor delegating to an empty socket tag. */
+    public TemplateConnector(final double relX, final double relY, final double relZ,
+                             final Direction direction, final String type, final String zone,
+                             final int joint, @Nullable final String targetRef) {
+        this(relX, relY, relZ, direction, type, zone, joint, targetRef, "");
+    }
 
     public TemplateConnector {
         relX = clampOffset(relX);
@@ -48,6 +58,7 @@ public record TemplateConnector(
         zone = clean(zone);
         joint = joint == JOINT_ALIGNED ? JOINT_ALIGNED : JOINT_ROLLABLE;
         targetRef = targetRef == null || targetRef.isBlank() ? null : clean(targetRef);
+        tag = cleanTag(tag);
     }
 
     public boolean isAligned() {
@@ -66,6 +77,9 @@ public record TemplateConnector(
         if (this.targetRef != null) {
             t.putString("Target", this.targetRef);
         }
+        if (!this.tag.isEmpty()) {
+            t.putString("Tag", this.tag);
+        }
         return t;
     }
 
@@ -76,7 +90,8 @@ public record TemplateConnector(
                 Direction.from3DDataValue(dir),
                 t.getString("Type"), t.getString("Zone"),
                 t.getInt("Joint"),
-                t.contains("Target", Tag.TAG_STRING) ? t.getString("Target") : null);
+                t.contains("Target", Tag.TAG_STRING) ? t.getString("Target") : null,
+                t.contains("Tag", Tag.TAG_STRING) ? t.getString("Tag") : "");
     }
 
     /** Builds a connector from the mutable anchor record, rebasing its offset onto a new root center. */
@@ -85,7 +100,27 @@ public record TemplateConnector(
         return new TemplateConnector(
                 c.relOffsetX + shiftX, c.relOffsetY + shiftY, c.relOffsetZ + shiftZ,
                 Direction.from3DDataValue(Mth.clamp(c.direction, 0, 5)),
-                c.connectorType, c.zoneGroup, c.joint, c.targetRef);
+                c.connectorType, c.zoneGroup, c.joint, c.targetRef, c.tag);
+    }
+
+    /** Normalizes a socket tag: trim, lowercase, keep {@code [a-z0-9_.-]}, truncate to {@link #MAX_SOCKET_TAG_LEN}. */
+    public static String cleanTag(@Nullable final String s) {
+        if (s == null) {
+            return "";
+        }
+        final String lower = s.trim().toLowerCase(java.util.Locale.ROOT);
+        if (lower.isEmpty()) {
+            return "";
+        }
+        final StringBuilder sb = new StringBuilder(Math.min(lower.length(), MAX_SOCKET_TAG_LEN));
+        for (int i = 0; i < lower.length() && sb.length() < MAX_SOCKET_TAG_LEN; i++) {
+            final char ch = lower.charAt(i);
+            if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')
+                    || ch == '_' || ch == '.' || ch == '-') {
+                sb.append(ch);
+            }
+        }
+        return sb.toString();
     }
 
     private static double clampOffset(final double v) {

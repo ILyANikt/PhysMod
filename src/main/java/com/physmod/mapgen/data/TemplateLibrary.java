@@ -63,6 +63,8 @@ public final class TemplateLibrary extends SavedData {
         public int quota;
         /** 13.6 F1: variant-group id ("" = no group); mirrors {@link MapTemplate#variantGroup()}. */
         public String variantGroup;
+        /** 13.9: unique non-empty socket tags in appearance order (read-only cache, omit-when-empty). */
+        public List<String> socketTags;
 
         IndexEntry(final String id) {
             this.id = id;
@@ -71,6 +73,7 @@ public final class TemplateLibrary extends SavedData {
             this.landmarkName = "";
             this.weight = 1.0d;
             this.variantGroup = "";
+            this.socketTags = List.of();
         }
 
         static IndexEntry of(final MapTemplate tpl) {
@@ -89,6 +92,16 @@ public final class TemplateLibrary extends SavedData {
             e.weight = tpl.weight();
             e.quota = tpl.quota();
             e.variantGroup = tpl.variantGroup();
+            final java.util.LinkedHashSet<String> tags = new java.util.LinkedHashSet<>();
+            for (final com.physmod.mapgen.model.TemplateConnector c : tpl.connectors()) {
+                if (c.tag() != null && !c.tag().isEmpty()) {
+                    tags.add(c.tag());
+                    if (tags.size() >= MapTemplate.MAX_CONNECTORS) {
+                        break;
+                    }
+                }
+            }
+            e.socketTags = tags.isEmpty() ? List.of() : List.copyOf(tags);
             return e;
         }
 
@@ -112,6 +125,14 @@ public final class TemplateLibrary extends SavedData {
             if (!this.variantGroup.isEmpty()) {
                 t.putString("VariantGroup", this.variantGroup);
             }
+            // 13.9: omitted when empty → legacy library index stays byte-compatible.
+            if (this.socketTags != null && !this.socketTags.isEmpty()) {
+                final ListTag st = new ListTag();
+                for (final String tag : this.socketTags) {
+                    st.add(net.minecraft.nbt.StringTag.valueOf(tag));
+                }
+                t.put("SocketTags", st);
+            }
             return t;
         }
 
@@ -131,6 +152,17 @@ public final class TemplateLibrary extends SavedData {
             e.weight = t.getDouble("Weight");
             e.quota = t.getInt("Quota");
             e.variantGroup = t.getString("VariantGroup"); // absent in legacy index -> ""
+            if (t.contains("SocketTags", Tag.TAG_LIST)) {
+                final ListTag st = t.getList("SocketTags", Tag.TAG_STRING);
+                final java.util.LinkedHashSet<String> tags = new java.util.LinkedHashSet<>();
+                for (int i = 0; i < st.size() && tags.size() < MapTemplate.MAX_CONNECTORS; i++) {
+                    final String clean = com.physmod.mapgen.model.TemplateConnector.cleanTag(st.getString(i));
+                    if (!clean.isEmpty()) {
+                        tags.add(clean);
+                    }
+                }
+                e.socketTags = tags.isEmpty() ? List.of() : List.copyOf(tags);
+            }
             return e;
         }
     }

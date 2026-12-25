@@ -89,6 +89,8 @@ public class StructureAnchorBlockEntity extends BlockEntity {
     public static final class Connector {
         /** Sensible basic default so freshly added / legacy-empty connectors can dock (root-cause fix). */
         public static final String DEFAULT_TYPE = "room_door";
+        /** Maximum length of the optional socket tag (mapgen 13.9). */
+        public static final int MAX_SOCKET_TAG_LEN = 32;
 
         public double relOffsetX;
         public double relOffsetY;
@@ -100,6 +102,8 @@ public class StructureAnchorBlockEntity extends BlockEntity {
         public int joint = JOINT_ROLLABLE;
         @Nullable
         public String targetRef;
+        /** Optional socket tag ({@code ""} = unset, normalized to {@code [a-z0-9_.-]}, ≤32 chars). */
+        public String tag = "";
 
         public Connector copy() {
             final Connector c = new Connector();
@@ -111,6 +115,7 @@ public class StructureAnchorBlockEntity extends BlockEntity {
             c.zoneGroup = this.zoneGroup;
             c.joint = this.joint;
             c.targetRef = this.targetRef;
+            c.tag = this.tag;
             return c;
         }
 
@@ -128,6 +133,7 @@ public class StructureAnchorBlockEntity extends BlockEntity {
             c.zoneGroup = cleanName(this.zoneGroup);
             c.joint = this.joint == JOINT_ALIGNED ? JOINT_ALIGNED : JOINT_ROLLABLE;
             c.targetRef = this.targetRef == null || this.targetRef.isBlank() ? null : cleanName(this.targetRef);
+            c.tag = com.physmod.mapgen.model.TemplateConnector.cleanTag(this.tag);
             return c;
         }
 
@@ -143,6 +149,9 @@ public class StructureAnchorBlockEntity extends BlockEntity {
             if (this.targetRef != null) {
                 t.putString("Target", this.targetRef);
             }
+            if (this.tag != null && !this.tag.isEmpty()) {
+                t.putString("Tag", this.tag);
+            }
             return t;
         }
 
@@ -156,6 +165,7 @@ public class StructureAnchorBlockEntity extends BlockEntity {
             c.zoneGroup = t.getString("Zone");
             c.joint = t.getInt("Joint");
             c.targetRef = t.contains("Target", Tag.TAG_STRING) ? t.getString("Target") : null;
+            c.tag = t.contains("Tag", Tag.TAG_STRING) ? t.getString("Tag") : "";
             return c.sanitized();
         }
 
@@ -1248,6 +1258,10 @@ public class StructureAnchorBlockEntity extends BlockEntity {
                 }
             }
         }
+        final List<String> previousTags = new ArrayList<>(this.connectors.size());
+        for (final Connector old : this.connectors) {
+            previousTags.add(old.tag == null ? "" : old.tag);
+        }
         this.connectors.clear();
         if (list != null) {
             for (final Connector c : list) {
@@ -1255,7 +1269,13 @@ public class StructureAnchorBlockEntity extends BlockEntity {
                     break;
                 }
                 if (c != null) {
-                    this.connectors.add(c.sanitized());
+                    final int idx = this.connectors.size();
+                    final Connector cleaned = c.sanitized();
+                    // 13.9f: protocol 2 carries no socket tag — preserve the existing tag at this index.
+                    if (cleaned.tag.isEmpty() && idx < previousTags.size() && !previousTags.get(idx).isEmpty()) {
+                        cleaned.tag = previousTags.get(idx);
+                    }
+                    this.connectors.add(cleaned);
                 }
             }
         }

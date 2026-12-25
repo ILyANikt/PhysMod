@@ -557,6 +557,11 @@ public final class MapPlanner {
         final LayoutMode layout;
         /** 13.7: effective dead-end ban — per-run override &gt; project &gt; false (legacy). */
         final boolean banDeadEnds;
+        /** 13.9: per-map socket docking rules (null or EMPTY = legacy zero-allocation path). */
+        @Nullable
+        final com.physmod.mapgen.model.SocketRuleSet socketRules;
+        /** 13.9: per-map opt-in ban on adjacent docked pairs with identical template id. */
+        final boolean banSameTemplate;
         final DockStats stats = new DockStats();
         /** 13.9b: open sockets left unresolved when banDeadEnds=true (marks plan.connected=false). */
         int unresolvedOpenSockets;
@@ -587,6 +592,8 @@ public final class MapPlanner {
             this.layout = layoutOverride != null ? layoutOverride
                     : project != null ? project.layoutMode() : LayoutMode.DEFAULT;
             this.banDeadEnds = banOverride != null ? banOverride : project != null && project.banDeadEnds();
+            this.socketRules = project == null ? null : project.socketRules();
+            this.banSameTemplate = project != null && project.banSameTemplate();
             this.plan.seed = seed;
             this.plan.budgets = budgets;
         }
@@ -855,7 +862,7 @@ public final class MapPlanner {
                 // A2 (batch-2): resolve the candidate dock position's coordinate zone and apply its
                 // template whitelist/weight overrides ("" = no zone -> whole-library behavior).
                 final String dockZone = this.project == null ? "" : this.project.zoneAt(BlockPos.containing(meet));
-                final MapTemplate chosen = pickTemplate(a, dockZone);
+                final MapTemplate chosen = pickTemplate(a, dockZone, node, tplA.id());
                 if (chosen == null) {
                     this.stats.noCand++;
                     continue;
@@ -895,6 +902,17 @@ public final class MapPlanner {
          */
         @Nullable
         MapTemplate pickTemplate(final TemplateConnector a, final String dockZone) {
+            return pickTemplate(a, dockZone, null, null);
+        }
+
+        /**
+         * Source-aware overload (13.9f): {@code templateIdA} is the already-placed source template id
+         * (for {@code banSameTemplate}); {@code nodeA} is accepted for symmetry/diagnostics and may
+         * be {@code null} in legacy callers. The 2-arg wrapper keeps the legacy no-source behavior.
+         */
+        @Nullable
+        MapTemplate pickTemplate(final TemplateConnector a, final String dockZone,
+                                 @Nullable final PlacedNode nodeA, @Nullable final String templateIdA) {
             final List<MapTemplate> candidates = new ArrayList<>();
             final List<Double> weights = new ArrayList<>();
             double total = 0.0;
@@ -905,7 +923,7 @@ public final class MapPlanner {
                 if (tpl == null) {
                     continue;
                 }
-                final Double w = candidateWeight(tpl, a, dockZone, allowed);
+                final Double w = candidateWeight(tpl, a, dockZone, allowed, templateIdA);
                 if (w == null) {
                     continue;
                 }
@@ -921,10 +939,10 @@ public final class MapPlanner {
             for (int i = 0; i < candidates.size(); i++) {
                 roll -= weights.get(i);
                 if (roll <= 0.0) {
-                    return pickVariant(candidates.get(i), a, dockZone, allowed);
+                    return pickVariant(candidates.get(i), a, dockZone, allowed, templateIdA);
                 }
             }
-            return pickVariant(candidates.get(candidates.size() - 1), a, dockZone, allowed);
+            return pickVariant(candidates.get(candidates.size() - 1), a, dockZone, allowed, templateIdA);
         }
 
         /**
@@ -934,8 +952,13 @@ public final class MapPlanner {
          */
         @Nullable
         private Double candidateWeight(final MapTemplate tpl, final TemplateConnector a,
-                                       final String dockZone, final Set<String> allowed) {
+                                       final String dockZone, final Set<String> allowed,
+                                       @Nullable final String templateIdA) {
             if (!tpl.role().isGrowable()) {
+                return null;
+            }
+            // 13.9f: banSameTemplate applies to the directly docked pair (established source id vs candidate).
+            if (this.banSameTemplate && SocketRuleEngine.isSameTemplate(templateIdA, tpl.id())) {
                 return null;
             }
             // 13.7: dead-end ban — terminal DEAD_END templates are never picked during growth.
@@ -957,8 +980,15 @@ public final class MapPlanner {
                 return null;
             }
             boolean hasCompatible = false;
+            final boolean hasSocketPolicy = (this.socketRules != null && !this.socketRules.isEmpty())
+                    || this.banSameTemplate;
             for (final TemplateConnector b : tpl.connectors()) {
-                if (ConnectorMatcher.compatible(a, b)) {
+                final boolean ok = hasSocketPolicy
+                        ? SocketRuleEngine.compatibleConservative(this.socketRules, this.banSameTemplate,
+                        templateIdA, tpl.id(), a, b, dockZone,
+                        b.zone().isEmpty() ? tpl.zoneGroup() : b.zone())
+                        : ConnectorMatcher.compatible(a, b);
+                if (ok) {
                     hasCompatible = true;
                     break;
                 }
@@ -1018,7 +1048,8 @@ public final class MapPlanner {
          * here (they bypass pickTemplate / are ineligible), preserving connector types for auto-bind.
          */
         private MapTemplate pickVariant(final MapTemplate base, final TemplateConnector a,
-                                        final String dockZone, final Set<String> allowed) {
+                                        final String dockZone, final Set<String> allowed,
+                                        @Nullable final String templateIdA) {
             final String group = base.variantGroup();
             if (group.isEmpty() || !variantEligible(base)) {
                 return base;
@@ -1031,7 +1062,7 @@ public final class MapPlanner {
                 if (tpl == null || !group.equals(tpl.variantGroup()) || !variantEligible(tpl)) {
                     continue;
                 }
-                final Double w = candidateWeight(tpl, a, dockZone, allowed);
+                final Double w = candidateWeight(tpl, a, dockZone, allowed, templateIdA);
                 if (w == null) {
                     continue;
                 }
@@ -1069,8 +1100,31 @@ public final class MapPlanner {
             final boolean verticalLock = ConnectorMatcher.isVerticalType(a.type());
             final boolean aligned = a.isAligned();
             final List<Integer> connOrder = new ArrayList<>();
+            final boolean hasSocketPolicy = (this.socketRules != null && !this.socketRules.isEmpty())
+                    || this.banSameTemplate;
+            if (this.banSameTemplate && SocketRuleEngine.isSameTemplate(nodeA.templateId, chosen.id())) {
+                return null;
+            }
+            final int idxA = tplA.connectors().indexOf(a);
             for (int i = 0; i < chosen.connectors().size(); i++) {
-                if (ConnectorMatcher.compatible(a, chosen.connectors().get(i))) {
+                final TemplateConnector cb = chosen.connectors().get(i);
+                // 13.9f (F5): conservative prefilter over the declared zone AND every map zone (the
+                // authoritative check below uses the ACTUAL resolved placement zone of the hull).
+                final String declaredB = cb.zone().isEmpty() ? chosen.zoneGroup() : cb.zone();
+                boolean ok = hasSocketPolicy
+                        ? SocketRuleEngine.compatibleConservative(this.socketRules, this.banSameTemplate,
+                        nodeA.templateId, chosen.id(), a, cb, nodeA.zone, declaredB, idxA, i)
+                        : ConnectorMatcher.compatible(a, cb);
+                if (!ok && hasSocketPolicy && this.project != null) {
+                    for (final String z : this.project.zones()) {
+                        if (SocketRuleEngine.compatibleConservative(this.socketRules, this.banSameTemplate,
+                                nodeA.templateId, chosen.id(), a, cb, nodeA.zone, z, idxA, i)) {
+                            ok = true;
+                            break;
+                        }
+                    }
+                }
+                if (ok) {
                     connOrder.add(i);
                 }
             }
@@ -1088,7 +1142,14 @@ public final class MapPlanner {
                     }
                     for (final Mirror mirB : mirrors) {
                         final Direction worldDirB = MapgenTransform.transformDirection(b.direction(), rotB, mirB);
-                        if (!ConnectorMatcher.canDock(worldDirA, worldDirB, a, b)) {
+                        final String trialZoneB = b.zone().isEmpty() ? chosen.zoneGroup() : b.zone();
+                        if (!hasSocketPolicy) {
+                            if (!ConnectorMatcher.canDock(worldDirA, worldDirB, a, b)) {
+                                this.stats.canDock++;
+                                continue;
+                            }
+                        } else if (!dockGeometryOk(worldDirA, worldDirB, a, b)) {
+                            // Geometry rejection is position-independent: keep the cheap fast reject.
                             this.stats.canDock++;
                             continue;
                         }
@@ -1107,7 +1168,7 @@ public final class MapPlanner {
                             this.stats.budget++;
                             continue;
                         }
-                        final String zoneB = resolveZone(b.zone().isEmpty() ? chosen.zoneGroup() : b.zone(), hull);
+                        final String zoneB = resolveZone(trialZoneB, hull);
                         if (!this.budgets.withinGlobal(hull, this.landmarkCenters)
                                 || !this.budgets.withinZone(zoneB, hull)) {
                             this.stats.zone++;
@@ -1117,12 +1178,31 @@ public final class MapPlanner {
                             this.stats.collision++;
                             continue;
                         }
+                        // 13.9f (F5): authoritative rule verdict with the ACTUAL resolved placement zone.
+                        if (hasSocketPolicy && !SocketRuleEngine.canDock(this.socketRules, this.banSameTemplate,
+                                nodeA.templateId, chosen.id(), worldDirA, worldDirB, a, b,
+                                nodeA.zone, zoneB, idxA, connBIdx)) {
+                            this.stats.canDock++;
+                            continue;
+                        }
                         return new int[]{connBIdx, rotB.ordinal(), mirB.ordinal(),
                                 origin.getX(), origin.getY(), origin.getZ()};
                     }
                 }
             }
             return null;
+        }
+
+        /** Position-independent dock geometry: opposite world directions + vertical types only on Y. */
+        private static boolean dockGeometryOk(@Nullable final Direction worldDirA, @Nullable final Direction worldDirB,
+                                              final TemplateConnector a, final TemplateConnector b) {
+            if (worldDirA == null || worldDirB == null || worldDirA != worldDirB.getOpposite()) {
+                return false;
+            }
+            if (ConnectorMatcher.isVerticalType(a.type()) || ConnectorMatcher.isVerticalType(b.type())) {
+                return worldDirA.getAxis() == Direction.Axis.Y;
+            }
+            return true;
         }
 
         // --- inter-landmark connection (A1, batch-2) ---
@@ -1194,7 +1274,11 @@ public final class MapPlanner {
                                     continue;
                                 }
                                 final TemplateConnector b = tplB.connectors().get(ciB);
-                                if (!ConnectorMatcher.compatible(a, b)) {
+                                // 13.9f: banSameTemplate is NOT applied to the non-adjacent bridge ends
+                                // (the intermediate corridor sits between them) — only to directly docked pairs.
+                                if (!SocketRuleEngine.compatible(this.socketRules, false,
+                                        nodeA.templateId, nodeB.templateId, a, b, nodeA.zone, nodeB.zone,
+                                        ciA, ciB)) {
                                     continue;
                                 }
                                 final Vec3 pb = connectorWorldPos(nodeB, tplB, b);
@@ -1322,7 +1406,9 @@ public final class MapPlanner {
                     final PlacedNode nodeB = this.plan.nodes.get(y[0]);
                     final TemplateConnector b = this.nodeTpls.get(y[0]).connectors().get(y[1]);
                     final Direction dirB = connectorWorldDir(nodeB, b);
-                    if (!ConnectorMatcher.canDock(dirA, dirB, a, b)) {
+                    if (!SocketRuleEngine.canDock(this.socketRules, this.banSameTemplate,
+                            nodeA.templateId, nodeB.templateId, dirA, dirB, a, b,
+                            nodeA.zone, nodeB.zone, x[1], y[1])) {
                         continue;
                     }
                     // Require the sockets to be near-coincident AND physically touch face-to-face.
@@ -1366,7 +1452,12 @@ public final class MapPlanner {
                         continue;
                     }
                     final TemplateConnector b = this.nodeTpls.get(y[0]).connectors().get(y[1]);
-                    if (!ConnectorMatcher.compatible(a, b) || !ConnectorMatcher.isCorridor(a.type())) {
+                    // 13.9f: banSameTemplate applies to the DIRECT pairs only (corridor<->nodeA and
+                    // corridor<->nodeB, checked in placeStraightCorridor), NOT to the bridge ends.
+                    if (!SocketRuleEngine.compatible(this.socketRules, false,
+                            nodeA.templateId, nodeB.templateId, a, b, nodeA.zone, nodeB.zone,
+                            x[1], y[1])
+                            || !ConnectorMatcher.isCorridor(a.type())) {
                         continue;
                     }
                     final Vec3 pb = connectorWorldPos(nodeB, this.nodeTpls.get(y[0]), b);
@@ -1456,7 +1547,9 @@ public final class MapPlanner {
             // a bogus success.
             final Direction farDir = MapgenTransform.transformDirection(conns.get(endB).direction(), rot, Mirror.NONE);
             final Direction dirB = connectorWorldDir(nodeB, b);
-            if (!ConnectorMatcher.canDock(farDir, dirB, conns.get(endB), b)) {
+            if (!SocketRuleEngine.canDock(this.socketRules, this.banSameTemplate,
+                    corridor.id(), nodeB.templateId, farDir, dirB, conns.get(endB), b,
+                    corridor.zoneGroup(), nodeB.zone, endB, y[1])) {
                 return false;
             }
             // M-4 (v0.1.49 audit): per-segment advance = the corridor's bounds FACE extent along the run
@@ -1478,6 +1571,15 @@ public final class MapPlanner {
             final double distanceBlocks = Math.abs(
                     vecComponent(socketB, axisDir.getAxis()) - vecComponent(socketA, axisDir.getAxis()));
             final int segments = Math.max(1, (int) Math.round(distanceBlocks / (double) corridorLen));
+            // 13.9: banSameTemplate forbids adjacent segments of the same corridor template (segments > 1),
+            // as well as docking the corridor directly to nodeA if nodeA uses the same template id.
+            if (this.banSameTemplate) {
+                if (segments > 1
+                        || SocketRuleEngine.isSameTemplate(nodeA.templateId, corridor.id())
+                        || SocketRuleEngine.isSameTemplate(corridor.id(), nodeB.templateId)) {
+                    return false;
+                }
+            }
             // Refuse up front if the whole chain cannot fit the budgets (avoids a partial dead-end stub).
             if (this.growableCount + segments > this.budgets.maxRooms) {
                 return false;
@@ -1663,7 +1765,9 @@ public final class MapPlanner {
                 if (quotaSpent(cand, dockZone)) {
                     continue;
                 }
-                if (!ConnectorMatcher.compatible(a, cand.connectors().get(0))) {
+                if (!SocketRuleEngine.compatibleConservative(this.socketRules, this.banSameTemplate,
+                        node.templateId, cand.id(), a, cand.connectors().get(0),
+                        node.zone, dockZone, connIdx, 0)) {
                     continue;
                 }
                 final int[] placement = findPlacement(node, tplA, a, worldDirA, meet, cand);
@@ -1887,14 +1991,15 @@ public final class MapPlanner {
     }
 
     /** Order-independent multiset of (type, zone, direction) triples — the variant divergence signature. */
-    private static String connectorSignature(final MapTemplate tpl) {
-        final List<String> triples = new ArrayList<>(tpl.connectors().size());
-        for (final TemplateConnector c : tpl.connectors()) {
-            triples.add(c.type() + "@" + c.zone() + ":" + c.direction().getName());
+        private static String connectorSignature(final MapTemplate tpl) {
+            final List<String> triples = new ArrayList<>(tpl.connectors().size());
+            for (final TemplateConnector c : tpl.connectors()) {
+                triples.add(c.type() + "@" + c.zone() + ":" + c.direction().getName()
+                        + (c.tag().isEmpty() ? "" : "#" + c.tag()));
+            }
+            Collections.sort(triples);
+            return String.join(",", triples);
         }
-        Collections.sort(triples);
-        return String.join(",", triples);
-    }
 
     /** Deep copy of a zone -> (template id -> count) counter map (corridor-bridge rollback snapshot). */
     private static Map<String, Map<String, Integer>> copyNested(final Map<String, Map<String, Integer>> src) {

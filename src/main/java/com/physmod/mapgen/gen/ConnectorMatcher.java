@@ -97,6 +97,30 @@ public final class ConnectorMatcher {
         return true;
     }
 
+    /** Rule-aware compatibility overload delegating to {@link SocketRuleEngine} (mapgen 13.9). */
+    public static boolean compatible(@org.jetbrains.annotations.Nullable final com.physmod.mapgen.model.SocketRuleSet rules,
+                                     final boolean banSameTemplate,
+                                     @org.jetbrains.annotations.Nullable final String templateIdA,
+                                     @org.jetbrains.annotations.Nullable final String templateIdB,
+                                     final TemplateConnector a, final TemplateConnector b,
+                                     @org.jetbrains.annotations.Nullable final String zoneA,
+                                     @org.jetbrains.annotations.Nullable final String zoneB) {
+        return SocketRuleEngine.compatible(rules, banSameTemplate, templateIdA, templateIdB, a, b, zoneA, zoneB);
+    }
+
+    /** Rule-aware dock overload delegating to {@link SocketRuleEngine} (mapgen 13.9). */
+    public static boolean canDock(@org.jetbrains.annotations.Nullable final com.physmod.mapgen.model.SocketRuleSet rules,
+                                  final boolean banSameTemplate,
+                                  @org.jetbrains.annotations.Nullable final String templateIdA,
+                                  @org.jetbrains.annotations.Nullable final String templateIdB,
+                                  final Direction worldDirA, final Direction worldDirB,
+                                  final TemplateConnector a, final TemplateConnector b,
+                                  @org.jetbrains.annotations.Nullable final String zoneA,
+                                  @org.jetbrains.annotations.Nullable final String zoneB) {
+        return SocketRuleEngine.canDock(rules, banSameTemplate, templateIdA, templateIdB,
+                worldDirA, worldDirB, a, b, zoneA, zoneB);
+    }
+
     /**
      * True for types that may only connect vertically (stairs / elevator shafts). A4 (batch-2): the
      * planner treats these as implicitly ALIGNED, locked to {@code Rotation.NONE}/{@code Mirror.NONE}

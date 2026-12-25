@@ -364,7 +364,13 @@ tasks.register('mapgenSeamRegressionTest', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'com.physmod.mapgen.gen.MapgenSeamRegressionTest'
 }
-tasks.named('check') { dependsOn 'mapgenTest', 'mapgenZoneTest', 'elevatorTest', 'transferTest', 'moduleTransferTest', 'vsTransferTest', 'placerPumpTest', 'transferHardeningTest', 'mapgenGenerationTest', 'mapgenLayoutTest', 'anchorMirrorRegressionTest', 'mapgenSeamRegressionTest' }
+tasks.register('mapgenSocketTest', JavaExec) {
+    group = 'verification'
+    description = 'Headless 13.9f socket tags, rules, scopes, engine, and persistence test'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.physmod.mapgen.gen.MapgenSocketTest'
+}
+tasks.named('check') { dependsOn 'mapgenTest', 'mapgenZoneTest', 'elevatorTest', 'transferTest', 'moduleTransferTest', 'vsTransferTest', 'placerPumpTest', 'transferHardeningTest', 'mapgenGenerationTest', 'mapgenLayoutTest', 'anchorMirrorRegressionTest', 'mapgenSeamRegressionTest', 'mapgenSocketTest' }
 
 publishing {
     publications {

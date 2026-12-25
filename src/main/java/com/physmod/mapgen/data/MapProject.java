@@ -115,6 +115,16 @@ public final class MapProject {
      */
     private final Map<String, String> zoneClasses = new LinkedHashMap<>();
     /**
+     * 13.9: per-map socket docking rules (cap {@link com.physmod.mapgen.model.SocketRuleSet#MAX_RULES}).
+     * Persisted omit-when-empty, absent-safe. {@code LOCAL}/{@code GATE} rules never create zones.
+     */
+    private com.physmod.mapgen.model.SocketRuleSet socketRules = new com.physmod.mapgen.model.SocketRuleSet();
+    /**
+     * 13.9: opt-in per-map flag forbidding adjacent docked pairs with identical template id
+     * (regardless of rotation/mirror/tags/rules). Default false = legacy. Persisted omit-when-false.
+     */
+    private boolean banSameTemplate;
+    /**
      * B3 (batch-2): native-elevator bindings (controller position + shaft column + floor list + call
      * points), insertion-ordered. Lets regen/clear remove the fixtures of regenerated shafts and lets
      * the elevator commands address user-built shafts. Legacy saves have no elevators -> empty list.
@@ -336,7 +346,7 @@ public final class MapProject {
             // whitelist/weights). Legacy maps without quotas behave exactly as before.
             final boolean rules = this.zoneAllowed.remove(id) != null | this.zoneWeights.remove(id) != null
                     | this.zoneTemplateQuotas.remove(id) != null | this.zoneRoleQuotas.remove(id) != null
-                    | this.zoneClasses.remove(id) != null;
+                    | this.zoneClasses.remove(id) != null | this.socketRules.onZoneRemoved(id) > 0;
             return removed || rules;
         }
         final List<AABB> boxes = this.zoneVolumes.get(id);
@@ -912,6 +922,13 @@ public final class MapProject {
             }
             tag.put("ZoneClasses", zc);
         }
+        // 13.9: socket rules & banSameTemplate — omitted when empty/false for byte-compatible legacy saves.
+        if (!this.socketRules.isEmpty()) {
+            tag.put("SocketRules", this.socketRules.toTag());
+        }
+        if (this.banSameTemplate) {
+            tag.putBoolean("BanSameTemplate", true);
+        }
         return tag;
     }
 
@@ -1108,7 +1125,56 @@ public final class MapProject {
                 }
             }
         }
+        project.socketRules = com.physmod.mapgen.model.SocketRuleSet.fromTag(tag, "SocketRules", project);
+        project.banSameTemplate = tag.getBoolean("BanSameTemplate");
         return project;
+    }
+
+    // ------------------------------------------------------------------
+    // 13.9: socket rules & banSameTemplate
+    // ------------------------------------------------------------------
+
+    public com.physmod.mapgen.model.SocketRuleSet socketRules() {
+        return this.socketRules;
+    }
+
+    public boolean addSocketRule(@Nullable final com.physmod.mapgen.model.SocketRule rule) {
+        if (rule == null || !rule.isValid()) {
+            return false;
+        }
+        final com.physmod.mapgen.model.SocketScope scope = rule.scope();
+        if (scope.isLocalOrGate()) {
+            final Set<String> zones = zones();
+            if (scope.kind() == com.physmod.mapgen.model.SocketScope.Kind.LOCAL
+                    && !zones.contains(scope.fromZone())) {
+                return false;
+            }
+            if (scope.kind() == com.physmod.mapgen.model.SocketScope.Kind.GATE
+                    && (!zones.contains(scope.fromZone()) || !zones.contains(scope.toZone()))) {
+                return false;
+            }
+        }
+        return this.socketRules.add(rule);
+    }
+
+    public boolean removeSocketRule(final String id) {
+        return this.socketRules.remove(id);
+    }
+
+    public int clearSocketRules() {
+        return this.socketRules.clear();
+    }
+
+    public boolean banSameTemplate() {
+        return this.banSameTemplate;
+    }
+
+    public boolean setBanSameTemplate(final boolean ban) {
+        if (this.banSameTemplate == ban) {
+            return false;
+        }
+        this.banSameTemplate = ban;
+        return true;
     }
 
     /** Exact serial-name lookup (null for unrecognized strings — never silently maps garbage to UNKNOWN). */
