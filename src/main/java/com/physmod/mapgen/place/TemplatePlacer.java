@@ -576,7 +576,7 @@ public final class TemplatePlacer {
             boolean active = false;
             if (!hulls.isEmpty()) {
                 final AABB localBox = new AABB(0, 0, 0, tpl.size().getX(), tpl.size().getY(), tpl.size().getZ());
-                final AABB footprint = MapgenTransform.aabb(localBox, rotation, mirror).move(pos);
+                final AABB footprint = MapgenTransform.blockAlignedAabb(localBox, rotation, mirror).move(pos);
                 for (final AABB h : hulls) {
                     if (footprint.intersects(h)) {
                         active = true;
@@ -699,7 +699,7 @@ public final class TemplatePlacer {
                 }
                 final BlockPos origin = this.pos.offset(MapgenTransform.transformBlockPos(min, this.rotation, this.mirror));
                 final AABB localBox = new AABB(0, 0, 0, ex, ey, ez);
-                final AABB worldHull = MapgenTransform.aabb(localBox, this.rotation, this.mirror).move(origin);
+                final AABB worldHull = MapgenTransform.blockAlignedAabb(localBox, this.rotation, this.mirror).move(origin);
                 final Batch batch = new Batch(sub, origin, locals, included.size(), worldHull);
                 this.batches.add(batch);
                 return batch;
@@ -712,7 +712,7 @@ public final class TemplatePlacer {
             // Batches are built lazily, so ticket the whole-template footprint (a safe superset of every
             // batch hull) derived from the template size under this rotation/mirror.
             final AABB localBox = new AABB(0, 0, 0, this.tpl.size().getX(), this.tpl.size().getY(), this.tpl.size().getZ());
-            final AABB hull = MapgenTransform.aabb(localBox, this.rotation, this.mirror).move(this.pos);
+            final AABB hull = MapgenTransform.blockAlignedAabb(localBox, this.rotation, this.mirror).move(this.pos);
             final Set<ChunkPos> chunks = chunksOf(hull);
             if (chunks.size() > MAX_FORCE_CHUNKS) {
                 return; // too large to force-load; rely on natural loading (pause when unloaded)
@@ -1166,7 +1166,7 @@ public final class TemplatePlacer {
          * server tick inside {@link #process(int)}; uses this job's unique ticket key.
          */
         private void ticketFullFootprint(final PlacedNode node, final MapTemplate tpl) {
-            final AABB hull = MapgenTransform.aabb(tpl.footprintBox(), node.rotation, node.mirror).move(node.pos);
+            final AABB hull = MapgenTransform.blockAlignedAabb(tpl.footprintBox(), node.rotation, node.mirror).move(node.pos);
             for (final ChunkPos cp : chunksOf(hull)) {
                 // Running force-load bound (audit M): never exceed MAX_FORCE_CHUNKS total for this job;
                 // beyond it we rely on pause-on-unloaded instead of holding thousands of FULL chunks.

@@ -115,9 +115,9 @@ public final class MapgenFidelityTest {
             for (final Mirror mir : Mirror.values()) {
                 final PlacedNode node = new PlacedNode(0, "a2", pos, rot, mir, "", TemplateRole.ROOM, false);
                 final Vec3 computed = MapPlanner.connectorWorldPos(node, tpl, tpl.connectors().get(0));
-                // truth: pos + T(rootOffset + 0.5 + rel), rootOffset=(2,1,2), rel=(2,0,0)
-                final double[] t = MapgenTransform.transformOffset(2.0 + 0.5 + 2.0, 1.0 + 0.5, 2.0 + 0.5, rot, mir);
-                final Vec3 truth = new Vec3(pos.getX() + t[0], pos.getY() + t[1], pos.getZ() + t[2]);
+                // truth: pos + T_block(rootOffset + rel) + (0.5, 0.5, 0.5) (matches StructureTemplate.placeInWorld)
+                final BlockPos blk = MapgenTransform.transformBlockPos(new BlockPos(2 + 2, 1, 2), rot, mir);
+                final Vec3 truth = new Vec3(pos.getX() + blk.getX() + 0.5, pos.getY() + blk.getY() + 0.5, pos.getZ() + blk.getZ() + 0.5);
                 check("A2 socket center rot=" + rot + " mir=" + mir, computed.distanceTo(truth) < 1.0e-9);
             }
         }
@@ -147,9 +147,9 @@ public final class MapgenFidelityTest {
                 // no volume overlap (deflated intersection empty)
                 check("A3 no-overlap rotB=" + rotB + " mirB=" + mirB,
                         !childHull.deflate(0.02).intersects(parentHull.deflate(0.02)));
-                // lateral mouth alignment: child mouth center Y/Z == parent mouth Y/Z
-                final double[] off = MapgenTransform.transformOffset(2.0 + 0.5 - 2.0, 1.0 + 0.5, 2.0 + 0.5, rotB, mirB);
-                final Vec3 childMouth = new Vec3(origin.getX() + off[0], origin.getY() + off[1], origin.getZ() + off[2]);
+                // lateral mouth alignment: child mouth center Y/Z == parent mouth Y/Z (matches StructureTemplate.placeInWorld)
+                final BlockPos blkOff = MapgenTransform.transformBlockPos(new BlockPos(2 - 2, 1, 2), rotB, mirB);
+                final Vec3 childMouth = new Vec3(origin.getX() + blkOff.getX() + 0.5, origin.getY() + blkOff.getY() + 0.5, origin.getZ() + blkOff.getZ() + 0.5);
                 check("A3 lateral-Y rotB=" + rotB + " mirB=" + mirB, Math.abs(childMouth.y - meet.y) < 1.0e-9);
                 check("A3 lateral-Z rotB=" + rotB + " mirB=" + mirB, Math.abs(childMouth.z - meet.z) < 1.0e-9);
                 a3++;

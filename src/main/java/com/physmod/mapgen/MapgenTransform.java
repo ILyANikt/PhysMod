@@ -99,6 +99,22 @@ public final class MapgenTransform {
     }
 
     /**
+     * Block-aligned AABB transform matching vanilla {@link StructureTemplate#placeInWorld} with
+     * {@code pivot = BlockPos.ZERO}: an integer block {@code [bx, bx+1]} moves to
+     * {@code [T_block(bx), T_block(bx)+1]}. Equivalent to {@link #aabb} shifted by {@code +1} on
+     * any horizontal axis whose basis vector is negated by the rotation/mirror.
+     */
+    public static AABB blockAlignedAabb(final AABB box, final Rotation rotation, final Mirror mirror) {
+        final AABB base = aabb(box, rotation, mirror);
+        final BlockPos ex = transformBlockPos(new BlockPos(1, 0, 0), rotation, mirror);
+        final BlockPos ez = transformBlockPos(new BlockPos(0, 0, 1), rotation, mirror);
+        final double shiftX = (ex.getX() + ez.getX()) < 0 ? 1.0 : 0.0;
+        final double shiftZ = (ex.getZ() + ez.getZ()) < 0 ? 1.0 : 0.0;
+        return new AABB(base.minX + shiftX, base.minY, base.minZ + shiftZ,
+                base.maxX + shiftX, base.maxY, base.maxZ + shiftZ);
+    }
+
+    /**
      * Yaw under the vanilla structure transform: mirror first (LEFT_RIGHT/Z-flip → {@code 180−yaw},
      * FRONT_BACK/X-flip → {@code −yaw}), then CW rotation adds {@code 90°×steps} (Minecraft CW yaw).
      */

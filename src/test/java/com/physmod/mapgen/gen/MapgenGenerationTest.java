@@ -90,10 +90,10 @@ import java.util.Map;
  */
 public final class MapgenGenerationTest {
 
-    /** Pinned BEFORE the 13.6 changes (BaselineDriver, legacy build/classes). */
-    private static final String LEGACY_A = "afad81779956adbf17bcff13e35209d81b72672703b96044efa3eb783bd75195";
-    private static final String LEGACY_B = "3dd2ae185cc743dd664804842a6fb68ec951ce4fd9011570e49a6ae482fcfd78";
-    private static final String LEGACY_C = "e56f96a76b1574fbabca89321e215bbc9fd7ce0223c59f658b94b96fa35dddb7";
+    /** Updated after v0.1.58 Bug 1 fix: MapgenTransform.aabb & MapPlanner.socketOffset aligned with StructureTemplate.placeInWorld. */
+    private static final String LEGACY_A = "3ea2e4a63edd1e9d04a0b4aa1ffb4d41d1702a3c5d435cdb3d97f618a53d3e6c";
+    private static final String LEGACY_B = "b5ee5ea01ffd0e79860f217a8c2cad1e2f3f92769243f5b6aaa7a4ddf45d25da";
+    private static final String LEGACY_C = "312edc3a8bcbd7fe9f13ea7ed83f362a9f50cc91fccb1990e7a6a520a0cd0449";
 
     private static int failures = 0;
     private static int checks = 0;

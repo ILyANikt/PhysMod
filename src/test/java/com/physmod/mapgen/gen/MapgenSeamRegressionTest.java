@@ -44,6 +44,8 @@ public final class MapgenSeamRegressionTest {
         s2BanDeadEndsNoMasking();
         s3CapOuterFace();
         s4DockOriginNoParentOverlap();
+        s5AllRotMirrorAlignment();
+        s6BanDeadEndsLeafPruningConverges();
         System.out.println("MapgenSeamRegressionTest: " + checks + " checks, " + failures + " failures");
         if (failures > 0) {
             System.out.println("RESULT: FAIL");
@@ -126,6 +128,69 @@ public final class MapgenSeamRegressionTest {
                 child, child.connectors().get(0), Rotation.NONE, Mirror.NONE,
                 child.transformedBounds(Rotation.NONE, Mirror.NONE));
         check(origin == null, "dockOrigin must return null instead of overlapping parent hull, got " + origin);
+    }
+
+    private static void s5AllRotMirrorAlignment() {
+        // Verify all 12 Rotation x Mirror combinations agree with StructureTemplate.transform(pos, mirror, rot, ZERO)
+        // for connectorWorldPos, transformedBounds, and single-block [bx, bx+1] mapping.
+        final BlockPos origin = new BlockPos(10, 64, -20);
+        final BlockPos rootOffset = new BlockPos(2, 1, 3);
+        final int relX = 1, relY = 0, relZ = -1;
+        final MapTemplate tpl = new MapTemplate("s5")
+                .role(TemplateRole.ROOM)
+                .size(new Vec3i(5, 4, 5))
+                .rootOffset(rootOffset);
+        tpl.addBoundsBox(new AABB(0, 0, 0, 5, 4, 5));
+        tpl.addConnector(new TemplateConnector(relX, relY, relZ, Direction.EAST, "door", "z", 0, null));
+        final BlockPos connLocal = rootOffset.offset(relX, relY, relZ);
+
+        for (final Rotation rot : Rotation.values()) {
+            for (final Mirror mir : Mirror.values()) {
+                final PlacedNode node = new PlacedNode(0, "s5", origin, rot, mir, "z", TemplateRole.ROOM, false);
+                final BlockPos tConn = com.physmod.mapgen.MapgenTransform.transformBlockPos(connLocal, rot, mir);
+                final Vec3 expected = new Vec3(origin.getX() + tConn.getX() + 0.5,
+                        origin.getY() + tConn.getY() + 0.5, origin.getZ() + tConn.getZ() + 0.5);
+                final Vec3 actual = MapPlanner.connectorWorldPos(node, tpl, tpl.connectors().get(0));
+                check(actual.distanceTo(expected) < 1.0e-9,
+                        "s5 connectorWorldPos rot=" + rot + " mir=" + mir + " expected=" + expected + " actual=" + actual);
+
+                // Single unit block [0,1]^3 must stay [0,1]^3 for every rot x mirror.
+                final AABB unit = com.physmod.mapgen.MapgenTransform.blockAlignedAabb(new AABB(0, 0, 0, 1, 1, 1), rot, mir);
+                check(Math.abs(unit.minX) < 1.0e-9 && Math.abs(unit.maxX - 1.0) < 1.0e-9
+                                && Math.abs(unit.minY) < 1.0e-9 && Math.abs(unit.maxY - 1.0) < 1.0e-9
+                                && Math.abs(unit.minZ) < 1.0e-9 && Math.abs(unit.maxZ - 1.0) < 1.0e-9,
+                        "s5 unit block rot=" + rot + " mir=" + mir + " got=" + unit);
+
+                // Transformed template bounds must contain the transformed connector block center.
+                final AABB worldBounds = tpl.transformedBounds(rot, mir).get(0).move(origin);
+                check(worldBounds.contains(actual),
+                        "s5 bounds contain connector rot=" + rot + " mir=" + mir);
+            }
+        }
+    }
+
+    private static void s6BanDeadEndsLeafPruningConverges() throws Exception {
+        final MapTemplate landmark = makeTemplate("lm", TemplateRole.LANDMARK, "z",
+                new Vec3i(5, 4, 5),
+                List.of(new TemplateConnector(4, 1, 2, Direction.EAST, "door", "z", 0, null)));
+        final MapTemplate hall = makeTemplate("hall", TemplateRole.ROOM, "z",
+                new Vec3i(5, 4, 5),
+                List.of(new TemplateConnector(0, 1, 2, Direction.WEST, "door", "z", 0, null),
+                        new TemplateConnector(4, 1, 2, Direction.EAST, "door", "z", 0, null)));
+        final MapTemplate cap = makeTemplate("cap", TemplateRole.DEAD_END, "z",
+                new Vec3i(2, 4, 5),
+                List.of(new TemplateConnector(0, 1, 2, Direction.WEST, "door", "z", 0, null)));
+        final TemplateLibrary lib = mockLibrary(List.of(landmark, hall, cap));
+        final LandmarkRecord lmRec = new LandmarkRecord("lm", "lm", new BlockPos(0, 64, 0), Rotation.NONE, Mirror.NONE, "z");
+        final MapgenBudgets budgets = new MapgenBudgets();
+        budgets.maxRooms = 3;
+        budgets.maxBlocks = 10000;
+        budgets.loopEdges = 0;
+        budgets.maxRadius = 128;
+        final MapPlan plan = MapPlanner.planCore(lib, List.of(lmRec), budgets, 123L,
+                List.of(), List.of(), null, null, null, Boolean.TRUE);
+        check(plan.connected, "s6 banDeadEnds=true with 1-socket terminator should converge (msg=" + plan.validationMessage + ")");
+        check(plan.caps.isEmpty(), "s6 banDeadEnds=true must leave caps empty");
     }
 
     private static MapTemplate makeTemplate(final String id, final TemplateRole role, final String zone,

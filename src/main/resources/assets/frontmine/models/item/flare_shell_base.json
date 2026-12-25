@@ -1,6 +1,6 @@
 {
   "credit": "Made with Blockbench",
-  "texture_size": [16, 16],
+  "texture_size": [8, 8],
   "textures": {
     "brass": "frontmine:item/flare_shell_brass",
     "hull": "frontmine:item/flare_shell_hull",

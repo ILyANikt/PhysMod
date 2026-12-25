@@ -1694,47 +1694,137 @@ public final class MapPlanner {
 
         // --- dead-end capping ---
 
+        private static final int MAX_PRUNE_PASSES = 32;
+
         void capDeadEnds() {
-            for (final int[] oc : openConnectors()) {
-                final PlacedNode node = this.plan.nodes.get(oc[0]);
-                final MapTemplate tpl = this.nodeTpls.get(oc[0]);
-                // S4: a DEAD_END node is intentionally closed — its open connectors get NO seal plug.
-                if (tpl.role().isTerminal()) {
-                    node.connectorUsed.set(oc[1], Boolean.TRUE); // mark handled (closed by design)
-                    continue;
+            if (!this.banDeadEnds) {
+                for (final int[] oc : openConnectors()) {
+                    final PlacedNode node = this.plan.nodes.get(oc[0]);
+                    final MapTemplate tpl = this.nodeTpls.get(oc[0]);
+                    // S4: a DEAD_END node is intentionally closed — its open connectors get NO seal plug.
+                    if (tpl.role().isTerminal()) {
+                        node.connectorUsed.set(oc[1], Boolean.TRUE); // mark handled (closed by design)
+                        continue;
+                    }
+                    final TemplateConnector c = tpl.connectors().get(oc[1]);
+                    final Vec3 p = connectorWorldPos(node, tpl, c);
+                    final Direction dir = connectorWorldDir(node, c);
+                    final BlockPos base = BlockPos.containing(p);
+                    BlockPos capPos = base;
+                    // 13.9e: inset sockets (socket point recessed deeper than the boundary block on the
+                    // outer face along its normal) get the cap on the outer face so it does not land
+                    // inside the hull; on-face sockets (block-center on the face, depth <= 0.5) keep
+                    // the legacy BlockPos.containing(p) placement byte-for-byte.
+                    if (dir != null && node.hull().contains(p)) {
+                        final double face = facePlane(node.bounds, dir, p);
+                        if (!Double.isNaN(face)) {
+                            final double along = dir.getAxis() == Direction.Axis.X ? p.x
+                                    : dir.getAxis() == Direction.Axis.Y ? p.y : p.z;
+                            final double depth = dir.getAxisDirection() == Direction.AxisDirection.POSITIVE
+                                    ? face - along : along - face;
+                            if (depth > 0.5 + TOUCH_EPSILON) {
+                                capPos = capOuterBlockPos(node.bounds, p, dir);
+                            }
+                        }
+                    }
+                    this.plan.caps.add(new MapPlan.Cap(capPos, dir));
+                    node.connectorUsed.set(oc[1], Boolean.TRUE); // mark handled (capped)
                 }
-                final TemplateConnector c = tpl.connectors().get(oc[1]);
-                final Vec3 p = connectorWorldPos(node, tpl, c);
-                final Direction dir = connectorWorldDir(node, c);
-                if (this.banDeadEnds) {
+                return;
+            }
+            // banDeadEnds=true: bounded leaf-pruning loop. Try closing all open sockets with
+            // 1-socket terminators; if any stay open, prune a non-landmark leaf node with an
+            // unresolved socket so the parent's freed socket can be closed on the next pass.
+            int remaining = 0;
+            for (int pass = 0; pass <= MAX_PRUNE_PASSES; pass++) {
+                final List<int[]> unresolved = new ArrayList<>();
+                for (final int[] oc : openConnectors()) {
+                    final PlacedNode node = this.plan.nodes.get(oc[0]);
+                    final MapTemplate tpl = this.nodeTpls.get(oc[0]);
+                    if (tpl.role().isTerminal()) {
+                        node.connectorUsed.set(oc[1], Boolean.TRUE);
+                        continue;
+                    }
+                    final TemplateConnector c = tpl.connectors().get(oc[1]);
+                    final Vec3 p = connectorWorldPos(node, tpl, c);
+                    final Direction dir = connectorWorldDir(node, c);
                     if (tryCloseWithTerminator(node, tpl, c, oc[1], dir, p)) {
                         continue;
                     }
-                    // Do not mask unresolved open sockets with ordinary Caps when banDeadEnds=true.
-                    this.unresolvedOpenSockets++;
-                    continue;
+                    unresolved.add(oc);
                 }
-                final BlockPos base = BlockPos.containing(p);
-                BlockPos capPos = base;
-                // 13.9e: inset sockets (socket point recessed deeper than the boundary block on the
-                // outer face along its normal) get the cap on the outer face so it does not land
-                // inside the hull; on-face sockets (block-center on the face, depth <= 0.5) keep
-                // the legacy BlockPos.containing(p) placement byte-for-byte.
-                if (dir != null && node.hull().contains(p)) {
-                    final double face = facePlane(node.bounds, dir, p);
-                    if (!Double.isNaN(face)) {
-                        final double along = dir.getAxis() == Direction.Axis.X ? p.x
-                                : dir.getAxis() == Direction.Axis.Y ? p.y : p.z;
-                        final double depth = dir.getAxisDirection() == Direction.AxisDirection.POSITIVE
-                                ? face - along : along - face;
-                        if (depth > 0.5 + TOUCH_EPSILON) {
-                            capPos = capOuterBlockPos(node.bounds, p, dir);
-                        }
-                    }
+                remaining = unresolved.size();
+                if (remaining == 0 || pass == MAX_PRUNE_PASSES) {
+                    break;
                 }
-                this.plan.caps.add(new MapPlan.Cap(capPos, dir));
-                node.connectorUsed.set(oc[1], Boolean.TRUE); // mark handled (capped)
+                if (!pruneOneUnresolvedLeaf(unresolved)) {
+                    break;
+                }
             }
+            this.unresolvedOpenSockets = remaining;
+        }
+
+        private boolean pruneOneUnresolvedLeaf(final List<int[]> unresolved) {
+            final int n = this.plan.nodes.size();
+            final int[] degree = new int[n];
+            final MapPlan.Edge[] incident = new MapPlan.Edge[n];
+            for (final MapPlan.Edge e : this.plan.edges) {
+                degree[e.fromNode()]++;
+                incident[e.fromNode()] = e;
+                degree[e.toNode()]++;
+                incident[e.toNode()] = e;
+            }
+            int victim = -1;
+            for (final int[] oc : unresolved) {
+                final int idx = oc[0];
+                if (!this.plan.nodes.get(idx).landmark && degree[idx] == 1) {
+                    victim = idx;
+                    break;
+                }
+            }
+            if (victim < 0) {
+                return false;
+            }
+            final PlacedNode vNode = this.plan.nodes.get(victim);
+            final MapPlan.Edge edge = incident[victim];
+            final int parentIdx = edge.fromNode() == victim ? edge.toNode() : edge.fromNode();
+            final int parentConn = edge.fromNode() == victim ? edge.toConnector() : edge.fromConnector();
+            this.plan.nodes.get(parentIdx).connectorUsed.set(parentConn, Boolean.FALSE);
+            this.plan.edges.remove(edge);
+            this.grid.release(vNode.bounds);
+            final int count = this.placedCount.getOrDefault(vNode.templateId, 0);
+            if (count <= 1) {
+                this.placedCount.remove(vNode.templateId);
+            } else {
+                this.placedCount.put(vNode.templateId, count - 1);
+            }
+            // Reviewer fix (v0.1.59): a pruned leaf was added through addNode() and is non-landmark, so
+            // every budget / quota counter it incremented must be rolled back too — otherwise pruned
+            // leaves leak rooms, blocks and role/zone quotas for the rest of the run.
+            final int blocks = Math.max(0, vNode.blockCount);
+            this.plan.totalBlocks = Math.max(0, this.plan.totalBlocks - blocks);
+            decMap(this.zoneBlocks, vNode.zone, blocks);
+            if (vNode.role.isGrowable()) {
+                this.growableCount = Math.max(0, this.growableCount - 1);
+                decMap(this.zoneRooms, vNode.zone, 1);
+            }
+            decMap(this.roleCount, vNode.role, 1);
+            decNested(this.zoneTemplateCount, vNode.zone, vNode.templateId);
+            decNested(this.zoneRoleCount, vNode.zone, vNode.role);
+            this.plan.nodes.remove(victim);
+            this.nodeTpls.remove(victim);
+            for (int i = victim; i < this.plan.nodes.size(); i++) {
+                this.plan.nodes.get(i).index = i;
+            }
+            for (int i = 0; i < this.plan.edges.size(); i++) {
+                final MapPlan.Edge e = this.plan.edges.get(i);
+                final int na = e.fromNode() > victim ? e.fromNode() - 1 : e.fromNode();
+                final int nb = e.toNode() > victim ? e.toNode() - 1 : e.toNode();
+                if (na != e.fromNode() || nb != e.toNode()) {
+                    this.plan.edges.set(i, new MapPlan.Edge(na, e.fromConnector(), nb, e.toConnector(), e.kind()));
+                }
+            }
+            return true;
         }
 
         /**
@@ -2010,6 +2100,33 @@ public final class MapPlanner {
         return out;
     }
 
+    /** Decrements a counter, clamping at 0 and dropping the key when it reaches 0 (leaf-pruning rollback). */
+    private static <K> void decMap(final Map<K, Integer> map, final K key, final int amount) {
+        final int next = Math.max(0, map.getOrDefault(key, 0) - amount);
+        if (next == 0) {
+            map.remove(key);
+        } else {
+            map.put(key, next);
+        }
+    }
+
+    /** Decrements a nested zone -> key counter, clamping at 0 and dropping empty inner maps. */
+    private static <Z, K> void decNested(final Map<Z, Map<K, Integer>> map, final Z outer, final K key) {
+        final Map<K, Integer> inner = map.get(outer);
+        if (inner == null) {
+            return;
+        }
+        final int next = Math.max(0, inner.getOrDefault(key, 0) - 1);
+        if (next == 0) {
+            inner.remove(key);
+        } else {
+            inner.put(key, next);
+        }
+        if (inner.isEmpty()) {
+            map.remove(outer);
+        }
+    }
+
     /** Deep copy of a zone -> (role -> count) counter map (corridor-bridge rollback snapshot). */
     private static Map<String, Map<TemplateRole, Integer>> copyNestedRoles(final Map<String, Map<TemplateRole, Integer>> src) {
         final Map<String, Map<TemplateRole, Integer>> out = new HashMap<>();
@@ -2058,18 +2175,21 @@ public final class MapPlanner {
     /**
      * Socket offset from the root anchor BLOCK CORNER in placement-local space, under rotation/mirror.
      *
-     * <p><b>Convention fix (S1/S5).</b> Connector offsets are measured from the root anchor <i>center</i>
-     * ({@code rootOffset + (0.5,0.5,0.5)}). The block-center half-offset MUST be transformed together with
-     * the socket offset: {@code T(0.5,0.5,0.5) = (±0.5, 0.5, ±0.5)} under the vanilla mirror/rotation, not
-     * a literal {@code (+0.5,+0.5,+0.5)} added after the transform. Adding the centering AFTER rotating
-     * shifted every socket by {@code T_child(0.5) - T_parent(0.5)} ∈ {−1,0,+1} per horizontal axis whenever
-     * parent and child orientations differ — the playtest 1-block docking gap/offset. Because
-     * {@link MapgenTransform#transformOffset} is linear, transforming {@code rel + 0.5} as one vector and
-     * adding it to the transformed root corner yields the exact world socket center
-     * {@code pos + T(rootOffset + 0.5 + rel)} for ALL rotation/mirror combos.
+     * <p><b>Block-aligned socket math (v0.1.59).</b> Connector offsets are measured from the root anchor
+     * <i>center</i> ({@code rootOffset + (0.5,0.5,0.5)}). The placement convention is block-aligned
+     * (see {@link MapgenTransform#blockAlignedAabb}): a rotated/mirrored template's integer block
+     * {@code [b, b+1)} maps to {@code [T_block(b), T_block(b)+1)}, so the block-center half-offset is
+     * kept local and added AFTER the integer offset transform as a constant {@code (+0.5,+0.5,+0.5)},
+     * i.e. {@code T(rel) + 0.5}. The earlier {@code T(rel + 0.5)} form transformed the half-offset
+     * together with {@code rel}, which shifted every socket by {@code T_child(0.5) - T_parent(0.5)}
+     * ∈ {−1,0,+1} on any horizontal axis whose basis vector is negated by mirror/rotation — the ±1
+     * block docking gap/offset on rotated/mirrored children. {@link MapgenTransform#transformOffset}
+     * is linear, so the socket center is exactly {@code pos + T(rootOffset) + T(rel) + 0.5} for ALL
+     * rotation/mirror combos, matching the block-aligned AABB/hull math.
      */
     private static double[] socketOffset(final TemplateConnector c, final Rotation rot, final Mirror mirror) {
-        return MapgenTransform.transformOffset(c.relX() + 0.5, c.relY() + 0.5, c.relZ() + 0.5, rot, mirror);
+        final double[] t = MapgenTransform.transformOffset(c.relX(), c.relY(), c.relZ(), rot, mirror);
+        return new double[]{t[0] + 0.5, t[1] + 0.5, t[2] + 0.5};
     }
 
     /**

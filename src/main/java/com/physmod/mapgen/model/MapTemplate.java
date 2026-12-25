@@ -257,11 +257,11 @@ public final class MapTemplate {
     public List<AABB> transformedBounds(final Rotation rotation, final Mirror mirror) {
         final List<AABB> out = new ArrayList<>();
         if (this.boundsBoxes.isEmpty()) {
-            out.add(MapgenTransform.aabb(footprintBox(), rotation, mirror));
+            out.add(MapgenTransform.blockAlignedAabb(footprintBox(), rotation, mirror));
             return out;
         }
         for (final AABB box : this.boundsBoxes) {
-            out.add(MapgenTransform.aabb(box, rotation, mirror));
+            out.add(MapgenTransform.blockAlignedAabb(box, rotation, mirror));
         }
         return out;
     }
